@@ -2,8 +2,8 @@
  * État de la page : enregistrement, direct ou pause, curseur de la frise, filtres, sélection.
  * Une seule source de vérité : la frise pilote le curseur, la console et le détail le suivent.
  *
- * Étape 4 : alimenté par le faux jeu (générateur). Plus tard : par le WebSocket du collecteur,
- * en appelant `ingest()` à chaque lot reçu.
+ * Deux sources : le collecteur (WebSocket `/live`, quand la page est servie par lui ou que Vite
+ * le relaie) ou le faux jeu (générateur), sinon.
  */
 
 import { computed, markRaw, reactive, ref, shallowRef, watch } from "vue";
@@ -12,6 +12,7 @@ import { FakeGame, type Scenario } from "../data/generator.js";
 import { Recording, indexAt } from "../data/recording.js";
 import { emptyFilter, matches } from "../data/filter.js";
 import { KINDS } from "../data/describe.js";
+import type { LiveMessage } from "../data/live.js";
 
 export function useSockpit(options: { maxEvents?: number } = {}) {
   const recording = shallowRef(markRaw(new Recording(options.maxEvents)));
@@ -75,6 +76,69 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     seek(events.length ? events[events.length - 1].t : Date.now());
   }
 
+  /* ----- Collecteur ----- */
+
+  /** "fake" : faux jeu ; "live" : collecteur ; "offline" : collecteur perdu, reconnexion en cours */
+  const source = ref<"fake" | "live" | "offline">("fake");
+  /** lots que le collecteur n'a pas pu envoyer à cette page (page trop lente) */
+  const skipped = ref(0);
+  let ws: WebSocket | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let liveUrl = "";
+
+  function reset() {
+    recording.value = markRaw(new Recording(options.maxEvents));
+    filtered.value = markRaw([]);
+    selected.value = null;
+    goLive();
+  }
+
+  /** Se branche sur le collecteur (`ws://hôte/live`) ; se reconnecte seul s'il redémarre. */
+  function connectLive(url: string) {
+    stopFake();
+    disconnectLive();
+    liveUrl = url;
+    reset();
+    source.value = "offline";
+    const socket = (ws = new WebSocket(url));
+    socket.onopen = () => { source.value = "live"; };
+    socket.onmessage = (m) => {
+      let msg: LiveMessage;
+      try {
+        msg = JSON.parse(String(m.data)) as LiveMessage;
+      } catch {
+        return;
+      }
+      if (msg.type === "hello") {
+        reset();
+        for (const b of msg.history) ingest(b);
+      } else if (msg.type === "batches") {
+        for (const b of msg.batches) ingest(b);
+      } else if (msg.type === "lag") {
+        skipped.value += msg.skipped;
+      }
+    };
+    socket.onclose = () => {
+      if (ws !== socket) return;
+      source.value = "offline";
+      retry = setTimeout(() => connectLive(liveUrl), 2_000);
+    };
+  }
+
+  function disconnectLive() {
+    if (retry) clearTimeout(retry);
+    retry = undefined;
+    const socket = ws;
+    ws = undefined;
+    socket?.close();
+  }
+
+  /** Bouton « déclencher » : le collecteur le transmet au module, le faux jeu le simule. */
+  async function trigger(reason = "bouton de la page") {
+    if (source.value === "fake") return triggerFake(reason);
+    await fetch(`/api/trigger?reason=${encodeURIComponent(reason)}`, { method: "POST" }).catch(() => undefined);
+  }
+
   /* ----- Faux jeu ----- */
 
   let game: FakeGame | undefined;
@@ -83,10 +147,9 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   function startFake(next: Scenario, tickMs = 100) {
     stopFake();
-    recording.value = markRaw(new Recording(options.maxEvents));
-    filtered.value = markRaw([]);
-    selected.value = null;
-    goLive();
+    disconnectLive();
+    source.value = "fake";
+    reset();
     scenario.value = next;
     game = new FakeGame(next);
     const g = game;
@@ -103,7 +166,10 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     game?.trigger(reason);
   }
 
-  return { recording, version, live, cursor, cursorIndex, selected, filter, filtered, scenario, ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake };
+  return {
+    recording, version, live, cursor, cursorIndex, selected, filter, filtered, scenario, source, skipped,
+    ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake, connectLive, disconnectLive, trigger,
+  };
 }
 
 export type Sockpit = ReturnType<typeof useSockpit>;

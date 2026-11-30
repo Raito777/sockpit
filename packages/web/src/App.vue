@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
- * Page de Sockpit (étape 4, fausses données) : la frise pilote la console et le détail.
+ * Page de Sockpit : la frise pilote la console, la carte et le détail.
  * Direct : le curseur suit la fin ; un clic sur la frise ou sur un message met en pause.
+ * Source : le collecteur s'il répond (page servie par lui, ou `npm run dev` avec le collecteur
+ * lancé) ; sinon le faux jeu. `?fake` force le faux jeu.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import TimelineChart from "./components/TimelineChart.vue";
@@ -15,8 +17,28 @@ import { KINDS, KIND_LABELS, clock } from "./data/describe.js";
 const s = useSockpit();
 const which = ref<"small" | "large">("small");
 const start = () => s.startFake(which.value === "small" ? SMALL : LARGE);
-onMounted(start);
-onBeforeUnmount(s.stopFake);
+
+/** Le collecteur répond-il ? (page servie par lui, ou relayée par Vite en développement) */
+async function collectorAvailable(): Promise<boolean> {
+  if (new URLSearchParams(location.search).has("fake")) return false;
+  try {
+    const res = await fetch("/api/state", { signal: AbortSignal.timeout(1_500) });
+    return res.ok && (res.headers.get("content-type") ?? "").includes("json");
+  } catch {
+    return false;
+  }
+}
+
+onMounted(async () => {
+  if (await collectorAvailable()) s.connectLive(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);
+  else start();
+});
+onBeforeUnmount(() => {
+  s.stopFake();
+  s.disconnectLive();
+});
+
+const sourceLabel = computed(() => ({ fake: "fausses données", live: "collecteur", offline: "collecteur injoignable…" })[s.source.value]);
 
 const series = computed(() => (void s.version.value, s.recording.value.series()));
 const counters = computed(() => (void s.version.value, s.recording.value.lastCounters));
@@ -39,8 +61,8 @@ function toggleKind(k: (typeof KINDS)[number]) {
   <div class="page">
     <header>
       <h1>Sockpit</h1>
-      <span class="tag">fausses données</span>
-      <label>Scénario
+      <span class="tag" :class="s.source.value">{{ sourceLabel }}</span>
+      <label v-if="s.source.value === 'fake'">Scénario
         <select v-model="which" @change="start">
           <option value="small">20 joueurs, 4 groupes</option>
           <option value="large">1 000 joueurs, 100 groupes</option>
@@ -48,7 +70,8 @@ function toggleKind(k: (typeof KINDS)[number]) {
       </label>
       <button v-if="s.live.value" @click="s.pause">⏸ Pause</button>
       <button v-else class="live" @click="s.goLive">● Revenir au direct</button>
-      <button @click="s.triggerFake()">Déclencher un enregistrement</button>
+      <button @click="s.trigger()">Déclencher un enregistrement</button>
+      <span v-if="s.skipped.value" class="stats warn">{{ fr(s.skipped.value) }} lots non reçus (page trop lente)</span>
       <span class="stats" v-if="counters">
         {{ fr(counters.players) }} joueurs · {{ fr(counters.groups) }} groupes · {{ fr(perSecond) }} messages/s
         <template v-if="counters.load"> · module {{ fr(counters.load.cpu, 2) }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
@@ -93,6 +116,8 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 h1 { font-size: 18px; margin: 0; }
 .tag { font-size: 12px; padding: 2px 6px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
 .stats, .where { font-size: 13px; color: var(--muted); }
+.tag.live { color: #2f9e44; border-color: #2f9e44; }
+.tag.offline, .warn { color: #e03131; }
 .where { margin-left: auto; }
 button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; cursor: pointer; }
 button.live { color: #2f9e44; }
