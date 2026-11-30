@@ -20,10 +20,12 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./register": {
+      "source": "./src/register.ts",
       "types": "./dist/register.d.ts",
       "default": "./dist/register.js"
     }

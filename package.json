@@ -11,6 +11,7 @@
   "workspaces": [
     "packages/protocol",
     "packages/agent",
+    "packages/collector",
     "packages/web"
   ],
   "scripts": {
@@ -25,13 +26,18 @@
     "bench:server:register:cjs": "node --env-file=bench/register.env --import tsx --import ./packages/agent/src/register.ts bench/server-cjs.cjs",
     "bench:bots": "tsx bench/bots.ts",
     "bench:profile": "tsx bench/profile.ts",
-    "bench:linux": "bash bench/run.sh"
+    "bench:linux": "bash bench/run.sh",
+    "collector": "npm run dev -w @sockpit/collector",
+    "start": "npm run build && npm start -w @sockpit/collector",
+    "bench:page": "tsx bench/page.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "socket.io": "^4.8.1",
     "socket.io-client": "^4.8.1",
     "tsx": "^4.19.0",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "ws": "^8.23.1",
+    "@types/ws": "^8.18.2"
   }
 }

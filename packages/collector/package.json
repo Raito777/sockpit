@@ -1,0 +1,34 @@
+{
+  "name": "@sockpit/collector",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Sockpit — collecteur : reçoit les lots du module, garde les dernières minutes (boîte noire), les envoie à la page par WebSocket et sert la page.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "sockpit-collector": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "dev": "tsx --conditions=source src/main.ts",
+    "test": "tsx --conditions=source --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/static": "^11.0.0",
+    "@fastify/type-provider-typebox": "^6.3.0",
+    "@fastify/websocket": "^11.3.7",
+    "@sockpit/protocol": "*",
+    "fastify": "^5.12.8",
+    "typebox": "^1.4.7"
+  },
+  "devDependencies": {
+    "@sockpit/agent": "*",
+    "@types/ws": "^8.18.2",
+    "ws": "^8.23.1"
+  }
+}
