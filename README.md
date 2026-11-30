@@ -17,7 +17,10 @@ packages/agent/       le module @sockpit/agent (aucune dépendance à l'exécuti
                       branchement sans code (src/register.ts), tests
 packages/web/         la page (Vue 3) : frise uPlot, console virtualisée, détail, carte Canvas 2D ;
                       alimentée par un faux jeu à l'étape 4
-bench/                banc d'essai : faux serveur, bots, mini-collecteur
+packages/collector/   le collecteur (Fastify) : reçoit les lots, garde les 5 dernières minutes, les envoie
+                      à la page par WebSocket et sert la page
+bench/                banc d'essai : faux serveur, bots, mini-collecteur, fausse page
+Dockerfile            image unique sockpit/sockpit (collecteur + page)
 ```
 
 ## Installation
@@ -25,19 +28,44 @@ bench/                banc d'essai : faux serveur, bots, mini-collecteur
 Node 22 ou plus (Node 24 recommandé).
 
 ```bash
-npm install         # dépôt à espaces de travail npm : installe les trois paquets
-npm test            # 72 tests : format (4), module (44 : faux Socket.IO, envoi HTTP réel, vrais processus Node), page (24, Vitest)
-npm run build       # compile le format, le module (packages/agent/dist/) et la page (packages/web/dist/)
-npm run dev         # la page avec de fausses données : http://localhost:5173
+npm install         # dépôt à espaces de travail npm : installe les quatre paquets
+npm test            # 81 tests : format (4), module (44), collecteur (8, dont un de bout en bout), page (25, Vitest)
+npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
+npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
+npm run dev         # la page en développement (Vite) : http://localhost:5173
 ```
 
-## La page (étape 4, fausses données)
+## Le collecteur et la page
+
+```bash
+npm start                      # compile, puis collecteur + page sur http://localhost:4700
+npm run collector              # le collecteur sans compiler (tsx), pendant le développement
+```
+
+Côté jeu : `SOCKPIT_URL=http://127.0.0.1:4700/ingest` (voir « Brancher le module sur le jeu »). Dès qu'une page est ouverte, le collecteur répond `{"detail":true}` au module, qui envoie alors chaque événement ; page fermée, il revient en veille. La page reçoit les 30 dernières secondes à l'ouverture, puis les lots en direct (regroupés toutes les 100 ms). Le bouton « Déclencher un enregistrement » est transmis au module. Le collecteur garde les **5 dernières minutes** en mémoire (boîte noire) ; l'enregistrement en sessions SQLite viendra à l'étape 7.
+
+| Variable du collecteur | Rôle | Défaut |
+| --- | --- | --- |
+| `PORT` | port | `4700` |
+| `HOST` | adresse d'écoute ; local seulement tant que la page n'a pas d'authentification | `127.0.0.1` |
+| `SOCKPIT_TOKEN` | jeton exigé du module (`Authorization: Bearer …`, même valeur que `SOCKPIT_TOKEN` côté jeu) | aucun |
+| `SOCKPIT_BLACKBOX_MS` | durée gardée en mémoire | `300000` (5 min) |
+| `SOCKPIT_WEB_ROOT` | dossier de la page compilée | `packages/web/dist` |
+
+Avec Docker (une seule image, collecteur + page) :
+
+```bash
+docker build -t sockpit/sockpit .
+docker run --rm -p 127.0.0.1:4700:4700 sockpit/sockpit
+```
+
+## La page
 
 ```bash
 npm run dev         # http://localhost:5173
 ```
 
-Un faux jeu (20 joueurs et 4 groupes, ou 1 000 joueurs et 100 groupes) produit des lots au format v1 toutes les 100 ms. La **frise** (messages reçus, envoyés, diffusés et livraisons par seconde) pilote le reste : en direct, le curseur suit la fin ; un clic sur la frise ou sur un message met en pause à cet instant. La **console** liste les messages (filtres par type, client, groupe, nom) et suit le curseur ; un clic ouvre le **détail** (émetteur, groupes, destinataires, cause et effets, écriture retardée). La **carte** montre le serveur au centre, les groupes en grappes et les joueurs en points, avec le trafic de la dernière seconde (point rouge : écriture retardée) ; un clic sur un joueur filtre la console. Le collecteur n'existe pas encore : la page ne lit pas le vrai jeu.
+En développement, Vite relaie `/api` et `/live` vers le collecteur (port 4700) : s'il tourne, la page affiche les vraies données (étiquette verte « collecteur ») ; sinon, un faux jeu (20 joueurs et 4 groupes, ou 1 000 joueurs et 100 groupes) produit des lots au format v1 toutes les 100 ms. La **frise** (messages reçus, envoyés, diffusés et livraisons par seconde) pilote le reste : en direct, le curseur suit la fin ; un clic sur la frise ou sur un message met en pause à cet instant. La **console** liste les messages (filtres par type, client, groupe, nom) et suit le curseur ; un clic ouvre le **détail** (émetteur, groupes, destinataires, cause et effets, écriture retardée). La **carte** montre le serveur au centre, les groupes en grappes et les joueurs en points, avec le trafic de la dernière seconde (point rouge : écriture retardée) ; un clic sur un joueur filtre la console. `?fake` dans l'adresse force le faux jeu.
 
 ## Lancer le banc d'essai
 
