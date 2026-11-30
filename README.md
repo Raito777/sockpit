@@ -11,11 +11,13 @@ Trois régimes :
 - **Enregistrement sur déclenchement** (erreur du jeu, `trigger()`, anomalie, bouton) : les 30 dernières secondes partent tout de suite, puis le détail pendant 30 s.
 
 ```
-docs/           cadrage, feuille de route, journal des mesures
-src/agent/      le module (aucune dépendance, Socket.IO 4.x)
-src/register.ts branchement sans code (node --import)
-bench/          banc d'essai : faux serveur, bots, mini-collecteur
-test/           tests du module et du branchement sans code
+docs/                 cadrage, feuille de route, format v1, journal des mesures, essai sur le jeu
+packages/protocol/    format v1 décrit avec TypeBox : types TypeScript et schéma JSON (le contrat)
+packages/agent/       le module @sockpit/agent (aucune dépendance à l'exécution, Socket.IO 4.x),
+                      branchement sans code (src/register.ts), tests
+packages/web/         la page (Vue 3) : frise uPlot, console virtualisée, détail, carte Canvas 2D ;
+                      alimentée par un faux jeu à l'étape 4
+bench/                banc d'essai : faux serveur, bots, mini-collecteur
 ```
 
 ## Installation
@@ -23,10 +25,19 @@ test/           tests du module et du branchement sans code
 Node 22 ou plus (Node 24 recommandé).
 
 ```bash
-npm install
-npm test            # 43 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
-npm run build       # compile le module en JavaScript dans dist/
+npm install         # dépôt à espaces de travail npm : installe les trois paquets
+npm test            # 71 tests : format (4), module (44 : faux Socket.IO, envoi HTTP réel, vrais processus Node), page (23, Vitest)
+npm run build       # compile le format, le module (packages/agent/dist/) et la page (packages/web/dist/)
+npm run dev         # la page avec de fausses données : http://localhost:5173
 ```
+
+## La page (étape 4, fausses données)
+
+```bash
+npm run dev         # http://localhost:5173
+```
+
+Un faux jeu (20 joueurs et 4 groupes, ou 1 000 joueurs et 100 groupes) produit des lots au format v1 toutes les 100 ms. La **frise** (messages reçus, envoyés, diffusés et livraisons par seconde) pilote le reste : en direct, le curseur suit la fin ; un clic sur la frise ou sur un message met en pause à cet instant. La **console** liste les messages (filtres par type, client, groupe, nom) et suit le curseur ; un clic ouvre le **détail** (émetteur, groupes, destinataires, cause et effets, écriture retardée). La **carte** montre le serveur au centre, les groupes en grappes et les joueurs en points, avec le trafic de la dernière seconde (point rouge : écriture retardée) ; un clic sur un joueur filtre la console. Le collecteur n'existe pas encore : la page ne lit pas le vrai jeu.
 
 ## Lancer le banc d'essai
 
@@ -92,23 +103,23 @@ Plafond fixé : 3 % d'un cœur au pic en mode détail.
 
 ## Brancher le module sur le jeu
 
-Dans ce dossier, compilez une fois (et après chaque modification du module) : `npm run build`.
+Dans ce dossier, compilez une fois (et après chaque modification du module) : `npm run build` (ou `npm run build -w @sockpit/agent` pour le module seul). Pas à pas pour le jeu : `docs/essai-jeu.md`.
 
 ### Recommandé : sans code, au démarrage de Node
 
-Rien à écrire dans le jeu. Node charge `dist/register.js` avant le jeu, et le module se branche tout seul sur chaque `new Server()`, que le jeu utilise `import` ou `require`. Sans `SOCKPIT_URL`, il ne fait rien.
+Rien à écrire dans le jeu. Node charge `packages/agent/dist/register.js` avant le jeu, et le module se branche tout seul sur chaque `new Server()`, que le jeu utilise `import` ou `require`. Sans `SOCKPIT_URL`, il ne fait rien.
 
 PowerShell, depuis le dossier du jeu :
 
 ```powershell
-$env:NODE_OPTIONS = "--import file:///C:/chemin/vers/sockpit/dist/register.js"
+$env:NODE_OPTIONS = "--import file:///C:/chemin/vers/sockpit/packages/agent/dist/register.js"
 $env:SOCKPIT_URL = "http://127.0.0.1:4700/ingest"
 $env:SOCKPIT_LABEL = "data.name"
 $env:SOCKPIT_GROUP_NAMES = "clear"   # facultatif : noms des rooms en clair
 npm run dev        # ou la commande habituelle du jeu
 ```
 
-Au démarrage, le jeu affiche `[sockpit] observation active → …`. Sous Windows, un chemin absolu dans `--import` doit être écrit en URL `file:///` avec des `/`. Si le paquet est installé dans le jeu (`npm install ../chemin/vers/socketio-visualizer`), `--import @sockpit/agent/register` suffit.
+Au démarrage, le jeu affiche `[sockpit] observation active → …`. Sous Windows, un chemin absolu dans `--import` doit être écrit en URL `file:///` avec des `/`. Si le paquet est installé dans le jeu (`npm install ../chemin/vers/socketio-visualizer/packages/agent`), `--import @sockpit/agent/register` suffit.
 
 Les variables s'appliquent à tous les programmes Node lancés depuis ce terminal (npm, nodemon, tsx…). C'est voulu : un outil qui relance le jeu transmet le branchement. Les programmes qui n'utilisent pas Socket.IO ne sont pas touchés.
 
@@ -122,10 +133,11 @@ Les variables s'appliquent à tous les programmes Node lancés depuis ce termina
 | `SOCKPIT_TOKEN` | jeton envoyé au collecteur (`Authorization: Bearer …`) | aucun |
 | `SOCKPIT_ID` | identifiant de ce serveur | `machine:pid` |
 | `SOCKPIT_QUIET` | `1` pour ne pas afficher le message de démarrage | — |
+| `SOCKPIT_MAX_CPU` | plafond de coût du module, en % d'un cœur ; `off` pour aucun plafond | `3` |
 
 Les anciennes variables `VISUALIZER_*` ne sont plus lues (renommage du 30 novembre 2026).
 
-Avec Docker, ajoutez ces variables à l'environnement du conteneur du jeu, et rendez `dist/` accessible dans le conteneur (volume en lecture seule).
+Avec Docker, ajoutez ces variables à l'environnement du conteneur du jeu, et rendez `packages/agent/dist/` accessible dans le conteneur (volume en lecture seule).
 
 ### Possible aussi : un appel dans le code
 
