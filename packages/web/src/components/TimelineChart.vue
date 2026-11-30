@@ -42,6 +42,24 @@ const cursorLine: uPlot.Plugin = {
   },
 };
 
+/** Nombre à la française (espace des milliers). */
+const nf = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+const num = (_u: uPlot, v: number | null) => (v == null ? "--" : nf.format(v));
+
+/**
+ * Sans survol, la légende montre les valeurs de la seconde du curseur (la dernière en direct)
+ * au lieu de « -- ».
+ */
+function legendAtCursor(u: uPlot) {
+  if (u.cursor.idx != null) return;
+  const xs = u.data[0];
+  if (!xs.length) return;
+  const t = props.cursor === null ? xs[xs.length - 1] : Math.floor(props.cursor / 1000);
+  let idx = xs.length - 1;
+  while (idx > 0 && xs[idx] > t) idx--;
+  u.setLegend({ idx }, false);
+}
+
 /** Heure lisible (hh:mm:ss) d'une seconde depuis l'époque. */
 function hms(s: number): string {
   const d = new Date(s * 1000);
@@ -52,20 +70,20 @@ function options(width: number): uPlot.Options {
   return {
     width,
     height: 170,
-    plugins: [cursorLine],
+    plugins: [cursorLine, { hooks: { setCursor: [(u) => legendAtCursor(u)] } }],
     cursor: { drag: { x: false, y: false } },
     scales: { x: { time: true }, y: { range: (_u, _min, max) => [0, Math.max(1, max * 1.1)] } },
     axes: [
       { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, incrs: [1, 2, 5, 10, 15, 30, 60, 120, 300, 600], values: (_u, splits) => splits.map(hms) },
-      { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, size: 50 },
-      { scale: "d", side: 1, stroke: "currentColor", grid: { show: false }, size: 60 },
+      { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, size: 55, values: (u, splits) => splits.map((v) => num(u, v)) },
+      { scale: "d", side: 1, stroke: "currentColor", grid: { show: false }, size: 65, values: (u, splits) => splits.map((v) => num(u, v)) },
     ],
     series: [
       { label: "heure", value: (_u, v) => (v == null ? "--" : hms(v)) },
-      { label: "reçus/s", stroke: "#1c7ed6", width: 1.5 },
-      { label: "envoyés/s", stroke: "#ae3ec9", width: 1.5 },
-      { label: "diffusés/s", stroke: "#f08c00", width: 1.5 },
-      { label: "livraisons/s", stroke: "#868e96", width: 1, dash: [4, 4], scale: "d" },
+      { label: "reçus/s", stroke: "#1c7ed6", width: 1.5, value: num },
+      { label: "envoyés/s", stroke: "#ae3ec9", width: 1.5, value: num },
+      { label: "diffusés/s", stroke: "#f08c00", width: 1.5, value: num },
+      { label: "livraisons/s", stroke: "#868e96", width: 1, dash: [4, 4], scale: "d", value: num },
     ],
   };
 }
@@ -81,8 +99,16 @@ onMounted(() => {
   resize.observe(el);
 });
 
-watch(() => props.data, (d) => plot?.setData(d));
-watch(() => [props.cursor, props.live], () => plot?.redraw(false));
+watch(() => props.data, (d) => {
+  if (!plot) return;
+  plot.setData(d);
+  legendAtCursor(plot);
+});
+watch(() => [props.cursor, props.live], () => {
+  if (!plot) return;
+  plot.redraw(false);
+  legendAtCursor(plot);
+});
 
 onBeforeUnmount(() => {
   resize?.disconnect();

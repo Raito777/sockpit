@@ -93,9 +93,13 @@ export class Recording {
     return out;
   }
 
-  /** Données de la frise : secondes et séries alignées, pour uPlot. */
+  /**
+   * Données de la frise : secondes et séries alignées, pour uPlot. La seconde la plus récente,
+   * encore en cours, est laissée de côté (sinon les courbes plongent à droite en direct).
+   */
   series(): [number[], number[], number[], number[], number[]] {
     const secs = [...this.buckets.keys()].sort((a, b) => a - b);
+    if (secs.length > 1) secs.pop();
     const x: number[] = [];
     const inn: number[] = [];
     const out: number[] = [];

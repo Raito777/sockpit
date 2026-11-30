@@ -26,6 +26,9 @@ const perSecond = computed(() => {
   return Math.round(c.types.reduce((n, t) => n + t.n, 0) / Math.max(1, (c.to - c.from) / 1000));
 });
 
+/** Nombre à la française (virgule décimale, espace des milliers). */
+const fr = (n: number, digits = 0) => n.toLocaleString("fr-FR", { maximumFractionDigits: digits });
+
 function toggleKind(k: (typeof KINDS)[number]) {
   if (s.filter.kinds.has(k)) s.filter.kinds.delete(k);
   else s.filter.kinds.add(k);
@@ -47,8 +50,8 @@ function toggleKind(k: (typeof KINDS)[number]) {
       <button v-else class="live" @click="s.goLive">● Revenir au direct</button>
       <button @click="s.triggerFake()">Déclencher un enregistrement</button>
       <span class="stats" v-if="counters">
-        {{ counters.players }} joueurs · {{ counters.groups }} groupes · {{ perSecond }} messages/s
-        <template v-if="counters.load"> · module {{ counters.load.cpu }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
+        {{ fr(counters.players) }} joueurs · {{ fr(counters.groups) }} groupes · {{ fr(perSecond) }} messages/s
+        <template v-if="counters.load"> · module {{ fr(counters.load.cpu, 2) }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
       </span>
       <span class="where">{{ s.live.value ? "direct" : `pause à ${clock(s.cursor.value ?? 0)}` }}</span>
     </header>
@@ -64,7 +67,7 @@ function toggleKind(k: (typeof KINDS)[number]) {
       <input v-model="s.filter.client" placeholder="client (id ou nom)" aria-label="Filtrer par client" />
       <input v-model="s.filter.group" placeholder="groupe" aria-label="Filtrer par groupe" />
       <input v-model="s.filter.name" placeholder="nom d'événement" aria-label="Filtrer par nom" />
-      <span class="count">{{ s.filtered.value.length }} messages</span>
+      <span class="count">{{ fr(s.filtered.value.length) }} messages</span>
     </div>
 
     <main>

@@ -7,12 +7,14 @@ const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
 const batch = (seq: number, events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq, t: 0, mode: "detail", dropped: 0, events, ...extra });
 
 describe("enregistrement", () => {
-  test("volume par seconde, livraisons, frise continue", () => {
+  test("volume par seconde, livraisons, frise continue, seconde en cours écartée", () => {
     const r = new Recording();
     r.ingest(batch(0, [
       { k: "in", t: 1_000, ns: "/", sid: "A", ev: "move", bytes: 10, id: 1 },
       { k: "bcast", t: 1_001, ns: "/", from: "A", groups: ["g"], except: ["A"], ev: "state", bytes: 10, n: 9, cause: 1 },
       { k: "out", t: 3_500, ns: "/", sid: "A", ev: "pong", bytes: 5 },
+      // seconde en cours : pas encore dans la frise
+      { k: "in", t: 4_200, ns: "/", sid: "A", ev: "move", bytes: 10 },
     ]));
     const [x, inn, out, bcast, deliveries] = r.series();
     expect(x).toEqual([1, 2, 3]);
