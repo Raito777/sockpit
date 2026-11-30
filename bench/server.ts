@@ -40,6 +40,8 @@ const observer = OBSERVE
       ...(process.env.CAUSE === "0" ? { cause: false } : {}),
       // GROUPS=clear : noms des rooms en clair (pour mesurer le coût de l'anonymisation).
       ...(process.env.GROUPS === "clear" ? { groupNames: "clear" as const } : {}),
+      // WIRE=0 : sans surveillance de l'écriture sur le réseau (pour mesurer son coût).
+      ...(process.env.WIRE === "0" ? { wire: false as const } : {}),
       ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
     })
   : undefined;

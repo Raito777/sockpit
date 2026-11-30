@@ -324,14 +324,20 @@ test("taille : coût borné sur des données hostiles, jamais d'erreur", async (
   const revoked = Proxy.revocable({}, {});
   revoked.revoke();
 
-  // Le budget de 2 000 nœuds s'applique au total, pas à chaque argument.
-  const t0 = performance.now();
   for (const v of [huge, bigArray, cyclic, throwing, revoked.proxy]) {
     const n = estimateSize(["ev", v]);
     assert.ok(Number.isFinite(n) && n > 0);
   }
-  const ms = performance.now() - t0;
-  assert.ok(ms < 200, `estimation trop lente : ${ms.toFixed(0)} ms`);
+
+  // Travail borné : on compte les lectures d'éléments d'un énorme tableau et d'un énorme objet.
+  let reads = 0;
+  const countReads = <T extends object>(target: T) =>
+    new Proxy(target, { get(t, key, r) { if (typeof key === "string" && key !== "length") reads++; return Reflect.get(t, key, r); } });
+  estimateSize(["ev", countReads(bigArray)]);
+  assert.ok(reads <= 2_001, `${reads} éléments lus dans un tableau de 5 millions`);
+  reads = 0;
+  estimateSize(["ev", countReads(huge), countReads(new Array(10_000).fill(0))]);
+  assert.ok(reads <= 2_001, `${reads} lectures pour un budget de 2 000 nœuds au total`);
 });
 
 test("un écouteur du module qui échoue ne remonte rien au jeu", async () => {
@@ -545,15 +551,18 @@ test("chaque envoi porte l'id du message entrant qui l'a déclenché, même apr�
   const a = nsp.connect("A");
   const b = nsp.connect("B");
   a.join("room-1"); b.join("room-1");
+  let handled!: () => void;
+  const done = new Promise<void>((r) => (handled = r));
   a.on("move", async () => {
     a.to("room-1").emit("state", {});          // synchrone dans le gestionnaire
     await new Promise((r) => setTimeout(r, 5));
     a.send("move-ok");                          // après un await
     a.leave("room-1"); a.join("room-2");        // changements de room
+    handled();
   });
   a.receive("move", { x: 1 });
   nsp.to("room-1").emit("tick", {});           // boucle de jeu : aucune cause
-  await new Promise((r) => setTimeout(r, 20));
+  await done;
   await observer.flush();
   const got = events();
   const move = got.find((e) => e.k === "in")!;

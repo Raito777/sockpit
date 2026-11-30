@@ -33,6 +33,7 @@ const REQUIRED: Record<ObsEvent["k"], string[]> = {
   out: ["sid", "bytes"],
   bcast: ["from", "groups", "except", "bytes", "n"],
   trigger: ["source", "reason"],
+  wire: ["sid", "packets", "waitMs"],
 };
 
 // État reconstruit : client → groupes
@@ -162,7 +163,8 @@ function report() {
   const modes = Object.entries(win.modes).map(([m, n]) => `${m}=${n}`).join(" ");
   const c = win.lastCounters;
   const watch = c
-    ? ` | compteurs: joueurs=${c.players} groupes=${c.groups} types=${c.types.length} messages=${rate(win.counted)}/s`
+    ? ` | compteurs: joueurs=${c.players} groupes=${c.groups} types=${c.types.length} messages=${rate(win.counted)}/s` +
+      (c.wire ? ` | réseau: files en attente=${c.wire.delayed} attente max=${c.wire.maxWaitMs} ms jamais écrits=${c.wire.unsent}` : "")
     : "";
   const kinds = Object.entries(win.byKind)
     .map(([k, n]) => `${k}=${rate(n)}/s`)

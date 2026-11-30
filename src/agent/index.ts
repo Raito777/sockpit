@@ -52,6 +52,15 @@ interface SocketLike {
   on(event: string, fn: AnyFn): unknown;
   /** Socket.IO 4.x : appelée après les écouteurs onAny, exécute les gestionnaires du jeu. */
   dispatch?(event: unknown[]): unknown;
+  /** Connexion engine.io sous-jacente (partagée par les namespaces d'un même client). */
+  conn?: ConnLike;
+}
+
+interface ConnLike {
+  writeBuffer?: unknown[];
+  transport?: { writable?: boolean };
+  on(event: string, fn: AnyFn): unknown;
+  off?(event: string, fn: AnyFn): unknown;
 }
 
 interface NamespaceLike {
@@ -121,6 +130,12 @@ export interface ObserveOptions {
   recent?: false | { ms?: number; maxBytes?: number };
   /** Durée d'envoi du détail après un déclenchement. Défaut : 30 000 ms. */
   recordMs?: number;
+  /**
+   * Écriture sur le réseau (prototype) : signale les paquets qui ont attendu au moins `slowMs` dans
+   * la file d'envoi d'un client avant d'être écrits, et ceux jamais écrits à sa déconnexion.
+   * Défaut : { slowMs: 50 }. false = désactivé.
+   */
+  wire?: false | { slowMs?: number };
   /**
    * Lien cause → effet : chaque envoi porte l'`id` du message entrant dont le gestionnaire l'a
    * produit, même après un await (AsyncLocalStorage). Défaut : true.
@@ -237,6 +252,14 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const recentMaxBytes = options.recent === false ? 0 : (options.recent?.maxBytes ?? 16 * 1024 * 1024);
   const recordMs = options.recordMs ?? 30_000;
   const causes = options.cause === false ? undefined : new AsyncLocalStorage<number>();
+  const slowWriteMs = options.wire === false ? Infinity : (options.wire?.slowMs ?? 50);
+  // Connexions engine.io déjà suivies (une connexion porte un socket par namespace).
+  const wired = new WeakSet<object>();
+  const unwritten = new WeakMap<object, () => number>();
+  let wireStats = { delayed: 0, maxWaitMs: 0, unsent: 0 };
+  // Horloge grossière (10 ms) pour l'écriture sur le réseau : appelée à chaque paquet, Date.now()
+  // y coûterait plus que la précision n'apporte (seuil par défaut : 50 ms).
+  let coarseNow = Date.now();
   let inSeq = 0;
   /** Ajoute le lien vers le message entrant en cours de traitement, s'il y en a un. */
   const withCause = (e: ObsEvent): ObsEvent => {
@@ -354,6 +377,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       }
     }
     const counters: Counters = { from: countersFrom, to: now, players, groups, types };
+    if (slowWriteMs !== Infinity) {
+      counters.wire = wireStats;
+      wireStats = { delayed: 0, maxWaitMs: 0, unsent: 0 };
+    }
     byDir = { in: new Map(), out: new Map(), bcast: new Map() };
     typeCount = 0;
     countersFrom = now;
@@ -545,8 +572,70 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       });
       socket.onAnyOutgoing?.(onOut);
 
+      // Écriture sur le réseau. engine.io met chaque paquet dans la file de la connexion
+      // (« packetCreate »), la vide vers le transport dès qu'il est libre (« flush »), et le
+      // transport signale « drain » quand le lot est écrit (rappel de ws.send : données acceptées
+      // par le système). Un lot qui met du temps entre sa mise en file et « drain » signale un
+      // client lent ou un réseau saturé.
+      const conn = slowWriteMs !== Infinity ? socket.conn : undefined;
+      if (conn && typeof conn.on === "function" && !wired.has(conn)) {
+        wired.add(conn);
+        // Appelés pour chaque paquet : nombres seulement (pas d'objet alloué), horloge grossière.
+        let queuedSince = -1; // premier paquet mis en file pendant que le transport était occupé
+        let sendingSince = -1; // lot passé au transport, en attente de « drain »
+        let sendingPackets = 0;
+        const onPacket: AnyFn = () => {
+          if (queuedSince < 0 && conn.transport && !conn.transport.writable) queuedSince = coarseNow;
+        };
+        const onFlush: AnyFn = (wbuf: unknown[]) => {
+          sendingSince = queuedSince >= 0 ? queuedSince : coarseNow;
+          sendingPackets = Array.isArray(wbuf) ? wbuf.length : 0;
+          queuedSince = -1;
+        };
+        const onDrain: AnyFn = safe(() => {
+          if (sendingSince < 0) return;
+          const waitMs = coarseNow - sendingSince;
+          const packets = sendingPackets;
+          sendingSince = -1;
+          sendingPackets = 0;
+          if (waitMs < slowWriteMs) return;
+          const now = Date.now();
+          wireStats.delayed++;
+          if (waitMs > wireStats.maxWaitMs) wireStats.maxWaitMs = waitMs;
+          push({ k: "wire", t: now, ns, sid: socket.id, packets, waitMs });
+        });
+        // Le transport change lors d'un passage de polling à WebSocket (« upgrade »).
+        let transport = conn.transport as (ConnLike["transport"] & { on?: ConnLike["on"]; off?: ConnLike["off"] }) | undefined;
+        transport?.on?.("drain", onDrain);
+        const onUpgrade: AnyFn = safe((next: typeof transport) => {
+          transport?.off?.("drain", onDrain);
+          transport = next;
+          transport?.on?.("drain", onDrain);
+        });
+        conn.on("packetCreate", onPacket);
+        conn.on("flush", onFlush);
+        conn.on("upgrade", onUpgrade);
+        cleanups.push(() => {
+          conn.off?.("packetCreate", onPacket);
+          conn.off?.("flush", onFlush);
+          conn.off?.("upgrade", onUpgrade);
+          transport?.off?.("drain", onDrain);
+        });
+        // Paquets jamais écrits : encore en file, ou passés au transport sans « drain ».
+        unwritten.set(conn, () => (Array.isArray(conn.writeBuffer) ? conn.writeBuffer.length : 0) + sendingPackets);
+      }
+
       socket.on("disconnect", safe((reason: unknown) => {
-        push({ k: "disconnect", t: Date.now(), ns, sid: socket.id, reason: String(reason) });
+        const e: ObsEvent = { k: "disconnect", t: Date.now(), ns, sid: socket.id, reason: String(reason) };
+        // engine.io garde la file d'envoi jusqu'au tick suivant la fermeture : ce qui y reste,
+        // plus le lot passé au transport sans confirmation, n'a jamais été écrit sur le réseau.
+        const count = conn ? unwritten.get(conn) : undefined;
+        const unsent = count ? count() : 0;
+        if (unsent > 0) {
+          e.unsent = unsent;
+          wireStats.unsent += unsent;
+        }
+        push(e);
         onDisconnectReason(String(reason));
       }));
 
@@ -743,6 +832,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
   const timer = setInterval(() => void flush(), flushIntervalMs);
   timer.unref();
+  if (slowWriteMs !== Infinity) {
+    const clock = setInterval(() => { coarseNow = Date.now(); }, 10);
+    clock.unref();
+    cleanups.push(() => clearInterval(clock));
+  }
 
   const observer: Observer = {
     stats: () => ({

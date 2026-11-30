@@ -15,7 +15,8 @@
 export type ObsEvent =
   /** un client se connecte ; `label` : nom lisible, facultatif et désactivé par défaut */
   | { k: "connect"; t: number; ns: string; sid: string; label?: string }
-  | { k: "disconnect"; t: number; ns: string; sid: string; reason: string }
+  /** un client part ; `unsent` : paquets restés dans sa file d'envoi, jamais écrits sur le réseau (si > 0) */
+  | { k: "disconnect"; t: number; ns: string; sid: string; reason: string; unsent?: number }
   /** un client entre dans un groupe ; `cause` : `id` du message entrant dont le traitement l'a provoqué */
   | { k: "join"; t: number; ns: string; sid: string; group: string; cause?: number }
   | { k: "leave"; t: number; ns: string; sid: string; group: string; cause?: number }
@@ -45,6 +46,12 @@ export type ObsEvent =
       /** `id` du message entrant qui a déclenché la diffusion (absent pour une boucle de jeu, un minuteur…) */
       cause?: number;
     }
+  /**
+   * Écrit sur le réseau après une attente (prototype) : `packets` paquets destinés à ce client ont
+   * attendu `waitMs` dans sa file d'envoi avant d'être écrits (client lent, réseau saturé).
+   * Sans cet événement, un envoi est écrit sur le réseau aussitôt.
+   */
+  | { k: "wire"; t: number; ns: string; sid: string; packets: number; waitMs: number }
   /**
    * Déclenchement d'un enregistrement : le module envoie les dernières secondes gardées en mémoire
    * (événements antérieurs à celui-ci), puis le détail pendant la durée d'enregistrement.
@@ -91,6 +98,8 @@ export interface Counters {
   players: number;
   groups: number;
   types: TypeCounter[];
+  /** écriture sur le réseau (prototype) : files d'envoi vidées après attente, attente maximale, paquets jamais écrits */
+  wire?: { delayed: number; maxWaitMs: number; unsent: number };
 }
 
 /**
