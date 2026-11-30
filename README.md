@@ -24,7 +24,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install
-npm test            # 36 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
+npm test            # 39 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
 npm run build       # compile le module en JavaScript dans dist/
 ```
 
@@ -42,7 +42,7 @@ Pour tester le branchement sans code, remplacez le terminal 2 par `npm run bench
 
 Options du serveur : `-- --no-observe` (sans le module), `-- --no-size` (sans estimation de taille), `-- --no-collector` (lots préparés mais pas envoyés).
 
-Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `SOCKPIT_URL` pour le serveur, et pour mesurer une fonction : `MODE=detail` (détail sans attendre le collecteur), `RECENT=0` (sans tampon de 30 s), `CAUSE=0` (sans lien cause → effet), `GROUPS=clear` (noms de rooms en clair).
+Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `SOCKPIT_URL` pour le serveur, et pour mesurer une fonction : `MODE=detail` (détail sans attendre le collecteur), `RECENT=0` (sans tampon de 30 s), `CAUSE=0` (sans lien cause → effet), `GROUPS=clear` (noms de rooms en clair), `WIRE=0` (sans surveillance de l'écriture sur le réseau).
 
 Le mini-collecteur simule un administrateur : `ADMIN=0 npm run bench:collector` démarre sans (le module reste en veille) ; pendant la mesure, `POST /admin?on=1` ou `on=0` le fait arriver ou partir, et `POST /trigger?reason=…` déclenche un enregistrement.
 
@@ -78,7 +78,8 @@ Résultats (1 000 bots, 100 rooms, 1 message/s, Node 22, Socket.IO 4.8.4, machin
 | Mesure | Valeur |
 | --- | --- |
 | Veille, avec le tampon de 30 s | 0,93 % d'un cœur (0,76 % sans tampon) |
-| Détail, avec lien cause → effet et groupes anonymisés (format v1) | 1,57 % d'un cœur, dont ~0,3 pour l'envoi HTTP |
+| Détail, tout compris (cause → effet, groupes anonymisés, écrit sur le réseau) | 1,87 % d'un cœur, dont ~0,3 pour l'envoi HTTP |
+| Écrit sur le réseau | ~0,4 point (`WIRE=0` pour comparer) |
 | Lien cause → effet | négligeable au banc (à vérifier sur un jeu très asynchrone sous Node 22) |
 | Anonymisation des groupes | ~0,1 point |
 | Tampon de 30 s en mémoire | ~12 Mo de tas pour 63 000 événements |
@@ -138,7 +139,7 @@ observe(io, {
 });
 ```
 
-Options : `mode` (`"auto"` ou `"detail"`), `groupNames` (`"anonymous"` ou `"clear"`), `recent` (`{ ms: 30 000, maxBytes: 16 Mo }` ou `false`), `recordMs` (30 000), `cause` (true), `triggers` (`errors`, `maxMessageBytes` 512 Kio, `disconnectBurst`), `flushIntervalMs` (100), `countersIntervalMs` (1 000), `maxTypes` (200), `snapshotIntervalMs` (10 000), `minSnapshotIntervalMs` (1 000), `maxBuffer` (100 000), `size: "off"` pour ne pas estimer la taille, `headers`, `transport` pour un autre envoi. Si les deux méthodes sont présentes, l'appel dans le code l'emporte et le chargement au démarrage se met en retrait (message `déjà branché par observe() dans le jeu`) : rien n'est compté deux fois.
+Options : `mode` (`"auto"` ou `"detail"`), `groupNames` (`"anonymous"` ou `"clear"`), `recent` (`{ ms: 30 000, maxBytes: 16 Mo }` ou `false`), `recordMs` (30 000), `cause` (true), `wire` (`{ slowMs: 50 }` ou `false`), `triggers` (`errors`, `maxMessageBytes` 512 Kio, `disconnectBurst`), `flushIntervalMs` (100), `countersIntervalMs` (1 000), `maxTypes` (200), `snapshotIntervalMs` (10 000), `minSnapshotIntervalMs` (1 000), `maxBuffer` (100 000), `size: "off"` pour ne pas estimer la taille, `headers`, `transport` pour un autre envoi. Si les deux méthodes sont présentes, l'appel dans le code l'emporte et le chargement au démarrage se met en retrait (message `déjà branché par observe() dans le jeu`) : rien n'est compté deux fois.
 
 Dans les deux cas, lancez `npm run bench:collector` ici et jouez : le collecteur affiche les joueurs, les groupes et le débit réel du jeu.
 
@@ -163,6 +164,7 @@ Le module déclenche aussi seul sur un message de plus de 512 Kio estimés et su
 | joueur → serveur (`in`) | `socket.onAny` |
 | lien cause → effet | `socket.dispatch()` (appelée après les écouteurs `onAny`, elle lance les gestionnaires du jeu) exécutée dans `AsyncLocalStorage.run(id)` |
 | erreurs du jeu | `process.on("uncaughtExceptionMonitor")` seulement ; une promesse rejetée non gérée y arrive avec l'origine `unhandledRejection` |
+| écrit sur le réseau (prototype) | par connexion engine.io : `packetCreate` (mise en file), `flush` (passage au transport), `drain` du transport (rappel de `ws.send`) ; événement `wire` après 50 ms d'attente, `unsent` à la déconnexion |
 | serveur → un joueur (`out`) | `socket.onAnyOutgoing`, ignoré pendant une diffusion |
 | serveur → rooms (`bcast`) | enveloppe de `adapter.broadcast` et `adapter.broadcastWithAck` de l'instance ; suit le remplacement de l'adaptateur (`io.adapter(...)`) |
 | entrées / sorties de groupe | événements `join-room` et `leave-room` de l'adaptateur (room personnelle ignorée) |
