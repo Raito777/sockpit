@@ -100,7 +100,16 @@ export interface Counters {
   types: TypeCounter[];
   /** écriture sur le réseau (prototype) : files d'envoi vidées après attente, attente maximale, paquets jamais écrits */
   wire?: { delayed: number; maxWaitMs: number; unsent: number };
+  /**
+   * Coût du module estimé par lui-même : `cpu` en % d'un cœur sur sa fenêtre glissante (5 s par
+   * défaut) ; `shed` : fonctions coupées parce que ce coût a dépassé le plafond (3 % par défaut),
+   * dans l'ordre de coupure. Absent si le plafond est désactivé.
+   */
+  load?: { cpu: number; shed?: Shed[] };
 }
+
+/** Fonctions que le module coupe au-delà de son plafond de coût : lien cause → effet, puis écriture sur le réseau. */
+export type Shed = "cause" | "wire";
 
 /**
  * Mode du module : "watch" (veille légère : compteurs seulement) ou "detail" (chaque événement).

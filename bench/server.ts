@@ -42,6 +42,9 @@ const observer = OBSERVE
       ...(process.env.GROUPS === "clear" ? { groupNames: "clear" as const } : {}),
       // WIRE=0 : sans surveillance de l'écriture sur le réseau (pour mesurer son coût).
       ...(process.env.WIRE === "0" ? { wire: false as const } : {}),
+      // BUDGET=0 : sans plafond de coût ; MAX_CPU=0.01 : plafond à 1 % (pour le voir agir).
+      ...(process.env.BUDGET === "0" ? { budget: false as const } : {}),
+      ...(process.env.MAX_CPU ? { budget: { maxCpu: Number(process.env.MAX_CPU) } } : {}),
       ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
     })
   : undefined;
@@ -106,7 +109,8 @@ setInterval(() => {
       ` | boucle p50=${ms(loop.percentile(50))} ms p99=${ms(loop.percentile(99))} ms max=${ms(loop.max)} ms` +
       ` | mémoire=${(process.memoryUsage().rss / 1048576).toFixed(0)} Mo (tas ${(process.memoryUsage().heapUsed / 1048576).toFixed(0)} Mo)` +
       (s ? ` | module ${s.mode}: événements=${s.events} perdus=${s.dropped} lots ok=${s.batchesSent} échecs=${s.batchesFailed} tampon=${s.buffered}` +
-          ` dernières secondes=${s.recent} (${(s.recentBytes / 1048576).toFixed(1)} Mo estimés) déclenchements=${s.triggers}` : ""),
+          ` dernières secondes=${s.recent} (${(s.recentBytes / 1048576).toFixed(1)} Mo estimés) déclenchements=${s.triggers}` +
+          ` coût estimé=${s.cpu} % coupé=[${s.shed.join(",")}]` : ""),
   );
   loop.reset();
 }, 5_000);

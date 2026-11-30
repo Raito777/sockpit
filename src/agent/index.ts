@@ -17,10 +17,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
+import { performance } from "node:perf_hooks";
 import { estimateSize } from "./size.js";
-import type { AgentInfo, AgentMode, Batch, CollectorReply, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
+import type { AgentInfo, AgentMode, Batch, CollectorReply, Counters, ObsEvent, Shed, Snapshot, TriggerSource, TypeCounter } from "./types.js";
 
-export type { AgentInfo, AgentMode, Batch, CollectorReply, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
+export type { AgentInfo, AgentMode, Batch, CollectorReply, Counters, ObsEvent, Shed, Snapshot, TriggerSource, TypeCounter } from "./types.js";
 
 /* ---------- Types structurels (compatibles Socket.IO 4.x) ---------- */
 
@@ -141,6 +142,16 @@ export interface ObserveOptions {
    * produit, même après un await (AsyncLocalStorage). Défaut : true.
    */
   cause?: boolean;
+  /**
+   * Plafond de coût du module, en part d'un cœur (0.03 = 3 %). Le module estime son propre coût
+   * (temps passé dans ses écouteurs, mesuré sur un appel sur 32, et dans la préparation des lots)
+   * sur une fenêtre glissante de `windowMs`. Au-delà du plafond, il désactive d'abord le lien
+   * cause → effet, puis l'écriture sur le réseau, et le signale dans les compteurs (`load`).
+   * Il les rétablit, dans l'ordre inverse, quand son coût repasse sous la moitié du plafond depuis
+   * au moins `holdMs` (doublé à chaque rechute, 10 minutes au plus).
+   * Défaut : { maxCpu: 0.03, windowMs: 5 000, holdMs: 30 000 }. false = pas de plafond.
+   */
+  budget?: false | { maxCpu?: number; windowMs?: number; holdMs?: number };
   /** Déclenchements automatiques. */
   triggers?: {
     /** Exception non captée et promesse rejetée non gérée. Défaut : true. */
@@ -168,6 +179,9 @@ export interface ObserverStats {
   /** enregistrements déclenchés, et déclenchements ignorés (trop nombreux pendant un enregistrement) */
   triggers: number;
   triggersSuppressed: number;
+  /** coût estimé du module sur la dernière fenêtre (% d'un cœur), et fonctions coupées par le plafond */
+  cpu: number;
+  shed: Shed[];
 }
 
 export interface Observer {
@@ -266,6 +280,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const recordMs = options.recordMs ?? 30_000;
   const causes = options.cause === false ? undefined : new AsyncLocalStorage<number>();
   const slowWriteMs = options.wire === false ? Infinity : (options.wire?.slowMs ?? 50);
+  const budget = options.budget === false ? undefined : {
+    maxCpu: options.budget?.maxCpu ?? 0.03,
+    windowMs: options.budget?.windowMs ?? 5_000,
+    holdMs: options.budget?.holdMs ?? 30_000,
+  };
   // Connexions engine.io déjà suivies (une connexion porte un socket par namespace).
   const wired = new WeakSet<object>();
   const unwritten = new WeakMap<object, () => number>();
@@ -274,9 +293,14 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   // y coûterait plus que la précision n'apporte (seuil par défaut : 50 ms).
   let coarseNow = Date.now();
   let inSeq = 0;
+  // Fonctions coupées par le plafond de coût (voir « Plafond de coût »).
+  let causeOn = causes !== undefined;
+  let wireOn = slowWriteMs !== Infinity;
+  /** Branchements « écrit sur le réseau » de chaque connexion, pour les couper et les rétablir. */
+  const wireLinks = new Set<{ on(): void; off(): void }>();
   /** Ajoute le lien vers le message entrant en cours de traitement, s'il y en a un. */
   const withCause = (e: ObsEvent): ObsEvent => {
-    const c = causes?.getStore();
+    const c = causeOn ? causes?.getStore() : undefined;
     if (c !== undefined) (e as { cause?: number }).cause = c;
     return e;
   };
@@ -390,6 +414,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       }
     }
     const counters: Counters = { from: countersFrom, to: now, players, groups, types };
+    if (budget) {
+      counters.load = { cpu: Math.round(lastLoad * 10_000) / 100 };
+      const shed = shedList();
+      if (shed.length) counters.load.shed = shed;
+    }
     if (slowWriteMs !== Infinity) {
       counters.wire = wireStats;
       wireStats = { delayed: 0, maxWaitMs: 0, unsent: 0 };
@@ -496,15 +525,102 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     fire("anomaly", `rafale de déconnexions : ${n} en ${burst.windowMs / 1000} s (${reason})`);
   };
 
-  /** Enveloppe un écouteur posé sur le jeu : une erreur du module ne remonte jamais au jeu. */
+  /* ----- Plafond de coût ----- */
+
+  // Le module mesure le temps passé dans ses écouteurs sur un appel sur SAMPLE_EVERY (deux lectures
+  // d'horloge par appel mesuré), et en entier celui de la préparation des lots (peu nombreux).
+  // Ce qui n'est pas mesuré : le coût du lien cause → effet réparti dans les promesses du jeu
+  // (AsyncLocalStorage), l'appel des écouteurs par les EventEmitter, l'écriture sur la socket HTTP.
+  let calls = 0;
+  let sampledCalls = 0;
+  let sampledMs = 0;
+  let directMs = 0;
+  let loadFrom = performance.now();
+  let loadSlots: { ms: number; dur: number }[] = [];
+  let lastLoad = 0;
+  let shedLevel = 0;
+  let lastShedChange = -Infinity;
+  let lastRestore = -Infinity;
+  let holdMs = budget?.holdMs ?? 0;
+
+  const shedList = (): Shed[] => SHED_ORDER.slice(0, shedLevel).filter((f) => (f === "cause" ? causes !== undefined : slowWriteMs !== Infinity));
+
+  /** Coupe (true) ou rétablit (false) une fonction coûteuse. */
+  const applyShed = (feature: Shed, off: boolean) => {
+    if (feature === "cause" && causes) {
+      causeOn = !off;
+      // Sans contexte actif, AsyncLocalStorage ne suit plus les promesses (rétabli par run()).
+      if (off) causes.disable();
+    } else if (feature === "wire" && slowWriteMs !== Infinity) {
+      wireOn = !off;
+      for (const link of wireLinks) off ? link.off() : link.on();
+      setWireClock(!off);
+    }
+  };
+
+  /** Appelé environ une fois par seconde : estime le coût et coupe ou rétablit. */
+  const evaluateLoad = () => {
+    if (!budget) return;
+    const now = performance.now();
+    const ms = (sampledCalls > 0 ? (sampledMs / sampledCalls) * calls : 0) + directMs;
+    calls = sampledCalls = 0;
+    sampledMs = directMs = 0;
+    loadSlots.push({ ms, dur: now - loadFrom });
+    loadFrom = now;
+    let total = 0;
+    let span = 0;
+    for (let i = loadSlots.length - 1; i >= 0; i--) {
+      total += loadSlots[i].ms;
+      span += loadSlots[i].dur;
+      if (span >= budget.windowMs) {
+        loadSlots = loadSlots.slice(i);
+        break;
+      }
+    }
+    if (span <= 0) return;
+    lastLoad = total / span;
+    // Fenêtre incomplète (démarrage, ou juste après un changement) : on attend.
+    if (span < budget.windowMs) return;
+    if (lastLoad > budget.maxCpu && shedLevel < SHED_ORDER.length) {
+      // Rechute peu après un rétablissement : on attendra plus longtemps la prochaine fois.
+      if (now - lastRestore < holdMs + budget.windowMs) holdMs = Math.min(holdMs * 2, MAX_HOLD_MS);
+      applyShed(SHED_ORDER[shedLevel++], true);
+      lastShedChange = now;
+      loadSlots = [];
+    } else if (shedLevel > 0 && lastLoad < budget.maxCpu / 2 && now - lastShedChange >= holdMs) {
+      applyShed(SHED_ORDER[--shedLevel], false);
+      lastShedChange = lastRestore = now;
+      loadSlots = [];
+    }
+  };
+
+  /** Mesure un appel sur SAMPLE_EVERY de l'écouteur. */
+  const timed = <F extends AnyFn>(fn: F): F => {
+    if (!budget) return fn;
+    return ((...args: any[]) => {
+      if ((++calls & (SAMPLE_EVERY - 1)) !== 0) return fn(...args);
+      const t0 = performance.now();
+      try {
+        return fn(...args);
+      } finally {
+        sampledMs += performance.now() - t0;
+        sampledCalls++;
+      }
+    }) as F;
+  };
+
+  /**
+   * Enveloppe un écouteur posé sur le jeu : une erreur du module ne remonte jamais au jeu.
+   * Son coût est mesuré pour le plafond.
+   */
   const safe = <F extends AnyFn>(fn: F): F =>
-    ((...args: any[]) => {
+    timed(((...args: any[]) => {
       try {
         fn(...args);
       } catch {
         /* le module ne doit jamais casser le jeu */
       }
-    }) as F;
+    }) as F);
 
   const sizeOf = (data: readonly unknown[]) => (measure ? estimateSize(data) : 0);
 
@@ -557,7 +673,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       let pending: number | undefined;
       const onIn: AnyFn = safe((event: string, ...args: unknown[]) => {
         const e: ObsEvent = { k: "in", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) };
-        if (causes) pending = e.id = ++inSeq;
+        if (causeOn) pending = e.id = ++inSeq;
         push(e);
       });
       socket.onAny(onIn);
@@ -592,20 +708,21 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       // par le système). Un lot qui met du temps entre sa mise en file et « drain » signale un
       // client lent ou un réseau saturé.
       const conn = slowWriteMs !== Infinity ? socket.conn : undefined;
+      let wireLink: { on(): void; off(): void } | undefined;
       if (conn && typeof conn.on === "function" && !wired.has(conn)) {
         wired.add(conn);
         // Appelés pour chaque paquet : nombres seulement (pas d'objet alloué), horloge grossière.
         let queuedSince = -1; // premier paquet mis en file pendant que le transport était occupé
         let sendingSince = -1; // lot passé au transport, en attente de « drain »
         let sendingPackets = 0;
-        const onPacket: AnyFn = () => {
+        const onPacket: AnyFn = timed(() => {
           if (queuedSince < 0 && conn.transport && !conn.transport.writable) queuedSince = coarseNow;
-        };
-        const onFlush: AnyFn = (wbuf: unknown[]) => {
+        });
+        const onFlush: AnyFn = timed((wbuf: unknown[]) => {
           sendingSince = queuedSince >= 0 ? queuedSince : coarseNow;
           sendingPackets = Array.isArray(wbuf) ? wbuf.length : 0;
           queuedSince = -1;
-        };
+        });
         const onDrain: AnyFn = safe(() => {
           if (sendingSince < 0) return;
           const waitMs = coarseNow - sendingSince;
@@ -619,21 +736,43 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
           push({ k: "wire", t: now, ns, sid: socket.id, packets, waitMs });
         });
         // Le transport change lors d'un passage de polling à WebSocket (« upgrade »).
-        let transport = conn.transport as (ConnLike["transport"] & { on?: ConnLike["on"]; off?: ConnLike["off"] }) | undefined;
-        transport?.on?.("drain", onDrain);
+        let transport: (ConnLike["transport"] & { on?: ConnLike["on"]; off?: ConnLike["off"] }) | undefined;
         const onUpgrade: AnyFn = safe((next: typeof transport) => {
           transport?.off?.("drain", onDrain);
           transport = next;
           transport?.on?.("drain", onDrain);
         });
-        conn.on("packetCreate", onPacket);
-        conn.on("flush", onFlush);
-        conn.on("upgrade", onUpgrade);
+        // Branché ou débranché par le plafond de coût (un écouteur appelé à chaque paquet coûte
+        // surtout par son appel : on le retire plutôt que de le laisser ne rien faire).
+        let linked = false;
+        const link = {
+          on() {
+            if (linked) return;
+            linked = true;
+            transport = conn.transport as typeof transport;
+            transport?.on?.("drain", onDrain);
+            conn.on("packetCreate", onPacket);
+            conn.on("flush", onFlush);
+            conn.on("upgrade", onUpgrade);
+          },
+          off() {
+            if (!linked) return;
+            linked = false;
+            conn.off?.("packetCreate", onPacket);
+            conn.off?.("flush", onFlush);
+            conn.off?.("upgrade", onUpgrade);
+            transport?.off?.("drain", onDrain);
+            transport = undefined;
+            queuedSince = sendingSince = -1;
+            sendingPackets = 0;
+          },
+        };
+        wireLink = link;
+        wireLinks.add(link);
+        if (wireOn) link.on();
         cleanups.push(() => {
-          conn.off?.("packetCreate", onPacket);
-          conn.off?.("flush", onFlush);
-          conn.off?.("upgrade", onUpgrade);
-          transport?.off?.("drain", onDrain);
+          link.off();
+          wireLinks.delete(link);
         });
         // Paquets jamais écrits : encore en file, ou passés au transport sans « drain ».
         unwritten.set(conn, () => (Array.isArray(conn.writeBuffer) ? conn.writeBuffer.length : 0) + sendingPackets);
@@ -651,6 +790,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         }
         push(e);
         onDisconnectReason(String(reason));
+        if (wireLink) {
+          wireLinks.delete(wireLink);
+          wireLink.off();
+        }
       }));
 
       cleanups.push(() => {
@@ -682,6 +825,8 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       }));
     };
 
+    const recordTimed = timed(record);
+
     /** Branche le module sur un adaptateur ; renvoie de quoi le débrancher. */
     const instrumentAdapter = (adapter: AdapterLike): (() => void) => {
       const undo: (() => void)[] = [];
@@ -706,7 +851,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         if (typeof original !== "function") continue;
         const wrapped = function (this: AdapterLike, packet: any, opts: BroadcastOptions, ...rest: any[]) {
           try {
-            record(adapter, packet, opts);
+            recordTimed(adapter, packet, opts);
           } catch {
             /* le module ne doit jamais casser le jeu */
           }
@@ -781,6 +926,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
   const flush = async () => {
     if (inFlight) return; // un seul envoi à la fois ; le tampon continue de se remplir
+    const started = budget ? performance.now() : 0;
     const now = Date.now();
     updateDetail(now);
     const countersDue = now - lastCountersSent >= countersIntervalMs;
@@ -802,6 +948,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
     const batch: Batch = { v: 1, agent, seq: seq++, t: now, mode: detail ? "detail" : "watch", dropped, events };
     if (countersDue) {
+      evaluateLoad();
       batch.counters = takeCounters(now);
       lastCountersSent = now;
     }
@@ -814,7 +961,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     dropped = 0;
     inFlight = true;
     try {
-      const reply = await send(batch);
+      const sending = send(batch);
+      // Préparation du lot et sérialisation (synchrone dans l'envoi HTTP) : comptées en entier.
+      if (budget) directMs += performance.now() - started;
+      const reply = await sending;
       stats.batchesSent++;
       // Collecteur redémarré ou lancé en retard : il demande l'état complet.
       if (reply && reply.snapshot) snapshotWanted = true;
@@ -846,11 +996,19 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
   const timer = setInterval(() => void flush(), flushIntervalMs);
   timer.unref();
-  if (slowWriteMs !== Infinity) {
-    const clock = setInterval(() => { coarseNow = Date.now(); }, 10);
-    clock.unref();
-    cleanups.push(() => clearInterval(clock));
+  let clock: ReturnType<typeof setInterval> | undefined;
+  function setWireClock(on: boolean) {
+    if (on && !clock) {
+      coarseNow = Date.now();
+      clock = setInterval(() => { coarseNow = Date.now(); }, 10);
+      clock.unref();
+    } else if (!on && clock) {
+      clearInterval(clock);
+      clock = undefined;
+    }
   }
+  if (slowWriteMs !== Infinity) setWireClock(true);
+  cleanups.push(() => setWireClock(false));
 
   const observer: Observer = {
     stats: () => ({
@@ -859,6 +1017,8 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       mode: detail ? "detail" : "watch",
       recent: ring.length - ringStart,
       recentBytes: ringBytes,
+      cpu: Math.round(lastLoad * 10_000) / 100,
+      shed: shedList(),
     }),
     flush,
     trigger: (reason, source = "game") => {
@@ -954,6 +1114,13 @@ const OTHER = "(autre)";
 const UNNAMED = "(sans nom)";
 /** Longueur maximale d'un nom d'événement (il vient du client). */
 const MAX_EV_LENGTH = 100;
+
+/** Ordre de coupure des fonctions quand le module dépasse son plafond de coût. */
+const SHED_ORDER: readonly Shed[] = ["cause", "wire"];
+/** Un appel d'écouteur mesuré sur SAMPLE_EVERY (puissance de 2). */
+const SAMPLE_EVERY = 32;
+/** Attente maximale avant de rétablir une fonction coupée. */
+const MAX_HOLD_MS = 10 * 60_000;
 
 /** Lots plus gros envoyés en plusieurs fois (après un déclenchement). */
 const MAX_BATCH_EVENTS = 5_000;
