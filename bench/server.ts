@@ -1,0 +1,110 @@
+/**
+ * Faux serveur de jeu du banc d'essai : rooms, déplacements, chat, ticks de room.
+ * Mesure son propre coût toutes les 5 secondes (CPU, latence de boucle, mémoire),
+ * pour comparer avec et sans le module.
+ *
+ *   npm run bench:server              avec le module
+ *   npm run bench:server -- --no-observe   sans le module (référence)
+ *   npm run bench:server:register     sans aucun code : le module est chargé au démarrage (--import)
+ */
+
+import { createServer } from "node:http";
+import { monitorEventLoopDelay, performance } from "node:perf_hooks";
+import { Server } from "socket.io";
+import { observe } from "../src/agent/index.js";
+
+const PORT = Number(process.env.PORT ?? 3000);
+const ROOMS = Number(process.env.ROOMS ?? 100);
+const TICK_MS = Number(process.env.TICK_MS ?? 1000);
+// --plain : le jeu n'appelle pas observe() (utilisé avec le chargement au démarrage).
+const PLAIN = process.argv.includes("--plain");
+const OBSERVE = !PLAIN && !process.argv.includes("--no-observe");
+const SIZE = process.argv.includes("--no-size") ? "off" : "estimate";
+// --no-collector : les lots sont préparés (JSON) mais pas envoyés. Isole le coût du module
+// de celui du processus collecteur, qui se dispute le CPU quand tout tourne sur une machine.
+const NO_COLLECTOR = process.argv.includes("--no-collector");
+
+const http = createServer();
+const io = new Server(http, { transports: ["websocket"] });
+
+const observer = OBSERVE
+  ? observe(io, {
+      collectorUrl: process.env.VISUALIZER_URL ?? "http://127.0.0.1:4700/ingest",
+      label: (s) => s.data?.name,
+      size: SIZE,
+      ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
+    })
+  : undefined;
+
+io.on("connection", (socket) => {
+  const name = String(socket.handshake.query.name ?? socket.id);
+  let room = String(socket.handshake.query.room ?? "room-0");
+  socket.data.name = name;
+  socket.join(room);
+
+  // Déplacement : relayé aux autres joueurs de la room (socket.to → émetteur exclu).
+  socket.on("move", (pos: { x: number; y: number }) => {
+    socket.to(room).emit("state", { id: socket.id, ...pos, t: Date.now() });
+  });
+
+  // Chat : diffusé à toute la room depuis le serveur, avec accusé de réception.
+  socket.on("chat", (text: string, ack?: (r: string) => void) => {
+    io.to(room).emit("chat", { from: name, text });
+    ack?.("ok");
+  });
+
+  // Ping : réponse directe à un seul joueur (socket.emit).
+  socket.on("ping-me", () => socket.emit("pong-me", { t: Date.now() }));
+
+  // Changement de room.
+  socket.on("switch", (next: string) => {
+    socket.leave(room);
+    room = String(next);
+    socket.join(room);
+    socket.emit("switched", { room });
+  });
+});
+
+// Tick par room, comme une boucle de jeu (io.to(room) → attribué au serveur).
+setInterval(() => {
+  for (let i = 0; i < ROOMS; i++) io.to(`room-${i}`).emit("tick", { room: i, t: Date.now() });
+}, TICK_MS);
+
+// Mesure du coût du serveur.
+const loop = monitorEventLoopDelay({ resolution: 10 });
+loop.enable();
+let lastCpu = process.cpuUsage();
+let lastTime = process.hrtime.bigint();
+let lastElu = performance.eventLoopUtilization();
+// Sous Windows, les minuteries ont une granularité d'environ 15,6 ms : la latence de boucle
+// y est grossière. L'occupation de la boucle (ELU) est la mesure la plus fiable pour comparer.
+
+setInterval(() => {
+  const now = process.hrtime.bigint();
+  const cpu = process.cpuUsage(lastCpu);
+  const elapsedUs = Number(now - lastTime) / 1000;
+  const cpuPct = ((cpu.user + cpu.system) / elapsedUs) * 100;
+  lastCpu = process.cpuUsage();
+  lastTime = now;
+  const elu = performance.eventLoopUtilization(lastElu);
+  lastElu = performance.eventLoopUtilization();
+  const ms = (ns: number) => (ns / 1e6).toFixed(1);
+  const s = observer?.stats();
+  console.log(
+    `[serveur ${PLAIN ? "sans code, register" : OBSERVE ? (SIZE === "off" ? "module sans taille" : "avec module") : "SANS module"}] joueurs=${io.engine.clientsCount}` +
+      ` | CPU=${cpuPct.toFixed(1)} % | boucle occupée=${(elu.utilization * 100).toFixed(1)} %` +
+      ` | boucle p50=${ms(loop.percentile(50))} ms p99=${ms(loop.percentile(99))} ms max=${ms(loop.max)} ms` +
+      ` | mémoire=${(process.memoryUsage().rss / 1048576).toFixed(0)} Mo` +
+      (s ? ` | module: événements=${s.events} perdus=${s.dropped} lots ok=${s.batchesSent} échecs=${s.batchesFailed} tampon=${s.buffered}` : ""),
+  );
+  loop.reset();
+}, 5_000);
+
+http.listen(PORT, () => {
+  console.log(`[serveur] port ${PORT}, ${ROOMS} rooms, ${PLAIN ? "aucun appel au module (chargement au démarrage)" : `module ${OBSERVE ? "activé" : "désactivé"}`}`);
+});
+
+process.on("SIGINT", async () => {
+  await observer?.stop();
+  process.exit(0);
+});

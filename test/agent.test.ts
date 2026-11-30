@@ -1,0 +1,311 @@
+/**
+ * Tests du module sur un faux Socket.IO (même forme que Socket.IO 4.x, sans dépendance).
+ * Le comportement réel est vérifié par le banc d'essai (bench/).
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { observe, type Batch, type ObsEvent } from "../src/agent/index.js";
+
+type Fn = (...a: any[]) => void;
+
+class FakeSocket extends EventEmitter {
+  rooms = new Set<string>();
+  data: any = {};
+  private anyIn: Fn[] = [];
+  private anyOut: Fn[] = [];
+  constructor(public id: string, private nsp: FakeNamespace) {
+    super();
+  }
+  onAny(fn: Fn) { this.anyIn.push(fn); }
+  offAny(fn: Fn) { this.anyIn = this.anyIn.filter((f) => f !== fn); }
+  onAnyOutgoing(fn: Fn) { this.anyOut.push(fn); }
+  offAnyOutgoing(fn: Fn) { this.anyOut = this.anyOut.filter((f) => f !== fn); }
+  /** message reçu du client */
+  receive(ev: string, ...args: unknown[]) { for (const f of this.anyIn) f(ev, ...args); }
+  /** socket.emit : envoi direct */
+  send(ev: string, ...args: unknown[]) { this.notifyOutgoing({ data: [ev, ...args] }); }
+  notifyOutgoing(packet: { data: unknown[] }) { for (const f of this.anyOut) f(...packet.data); }
+  join(room: string) { this.nsp.adapter.addAll(this.id, room); this.rooms.add(room); }
+  leave(room: string) { this.nsp.adapter.del(this.id, room); this.rooms.delete(room); }
+  /** socket.to(room).emit */
+  to(room: string) {
+    return { emit: (ev: string, ...args: unknown[]) =>
+      this.nsp.adapter.broadcast({ data: [ev, ...args] }, { rooms: new Set([room]), except: new Set([this.id]) }) };
+  }
+  disconnect() {
+    for (const r of [...this.rooms]) this.leave(r);
+    this.nsp.sockets.delete(this.id);
+    this.emit("disconnect", "client namespace disconnect");
+  }
+}
+
+class FakeAdapter extends EventEmitter {
+  rooms = new Map<string, Set<string>>();
+  sids = new Map<string, Set<string>>();
+  constructor(private nsp: FakeNamespace) { super(); }
+  addAll(id: string, room: string) {
+    if (!this.rooms.has(room)) this.rooms.set(room, new Set());
+    this.rooms.get(room)!.add(id);
+    if (!this.sids.has(id)) this.sids.set(id, new Set());
+    this.sids.get(id)!.add(room);
+    this.emit("join-room", room, id);
+  }
+  del(id: string, room: string) {
+    this.rooms.get(room)?.delete(id);
+    this.sids.get(id)?.delete(room);
+    this.emit("leave-room", room, id);
+  }
+  broadcast(packet: { data: unknown[] }, opts: { rooms: Set<string>; except?: Set<string> }) {
+    const targets = opts.rooms.size ? [...opts.rooms].flatMap((r) => [...(this.rooms.get(r) ?? [])]) : [...this.sids.keys()];
+    for (const id of new Set(targets)) {
+      if (opts.except?.has(id)) continue;
+      this.nsp.sockets.get(id)?.notifyOutgoing(packet);
+    }
+  }
+}
+
+class FakeNamespace extends EventEmitter {
+  sockets = new Map<string, FakeSocket>();
+  adapter = new FakeAdapter(this);
+  constructor(public name: string) { super(); }
+  connect(id: string) {
+    const s = new FakeSocket(id, this);
+    this.sockets.set(id, s);
+    s.join(id); // room personnelle, comme Socket.IO
+    this.emit("connection", s);
+    return s;
+  }
+  /** io.to(room).emit */
+  to(room: string) {
+    return { emit: (ev: string, ...args: unknown[]) => this.adapter.broadcast({ data: [ev, ...args] }, { rooms: new Set([room]) }) };
+  }
+}
+
+class FakeServer extends EventEmitter {
+  nsps = new Map<string, FakeNamespace>();
+  of(name: string) {
+    if (!this.nsps.has(name)) this.nsps.set(name, new FakeNamespace(name));
+    return this.nsps.get(name)!;
+  }
+}
+
+function setup(opts: Parameters<typeof observe>[1] = {}) {
+  const io = new FakeServer();
+  const batches: Batch[] = [];
+  const observer = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, ...opts });
+  const events = () => batches.flatMap((b) => b.events);
+  return { io, nsp: io.of("/"), observer, batches, events };
+}
+
+const strip = (e: ObsEvent) => { const { t, ...rest } = e; return rest; };
+
+test("capte connexions, rooms, messages entrants, envois directs et diffusions", async () => {
+  const { nsp, observer, events } = setup({ label: (s) => s.data?.name });
+  const a = nsp.connect("A");
+  const b = nsp.connect("B");
+  const c = nsp.connect("C");
+  a.join("room-1"); b.join("room-1"); c.join("room-2");
+
+  a.receive("move", { x: 1, y: 2 });
+  a.to("room-1").emit("state", { x: 1, y: 2 });   // joueur → room, émetteur exclu
+  nsp.to("room-1").emit("tick", { t: 1 });          // serveur → room
+  c.send("pong-me", { t: 1 });                      // serveur → un joueur
+  b.leave("room-1");
+  c.disconnect();
+
+  await observer.flush();
+  const got = events().map(strip);
+
+  assert.deepEqual(got.filter((e) => e.k === "connect").map((e: any) => e.sid), ["A", "B", "C"]);
+  assert.deepEqual(got.filter((e) => e.k === "join"), [
+    { k: "join", ns: "/", sid: "A", room: "room-1" },
+    { k: "join", ns: "/", sid: "B", room: "room-1" },
+    { k: "join", ns: "/", sid: "C", room: "room-2" },
+  ], "la room personnelle n'est pas signalée");
+
+  const inbound = got.find((e) => e.k === "in") as any;
+  assert.equal(inbound.sid, "A");
+  assert.equal(inbound.ev, "move");
+  assert.ok(inbound.bytes > 0);
+
+  const bcasts = got.filter((e) => e.k === "bcast") as any[];
+  assert.equal(bcasts.length, 2);
+  assert.deepEqual([bcasts[0].from, bcasts[0].ev, bcasts[0].rooms, bcasts[0].n], ["A", "state", ["room-1"], 1]);
+  assert.deepEqual([bcasts[1].from, bcasts[1].ev, bcasts[1].rooms, bcasts[1].n], ["server", "tick", ["room-1"], 2]);
+
+  const outs = got.filter((e) => e.k === "out") as any[];
+  assert.equal(outs.length, 1, "les livraisons d'une diffusion ne sont pas comptées comme des envois directs");
+  assert.deepEqual([outs[0].sid, outs[0].ev], ["C", "pong-me"]);
+
+  assert.ok(got.some((e) => e.k === "leave" && (e as any).sid === "B" && (e as any).room === "room-1"));
+  assert.ok(got.some((e) => e.k === "disconnect" && (e as any).sid === "C"));
+});
+
+test("le premier lot porte un instantané des joueurs et de leurs rooms", async () => {
+  const { nsp, observer, batches } = setup({ label: (s) => s.data?.name });
+  const a = nsp.connect("A");
+  a.data.name = "Alice";
+  a.join("room-1");
+  await observer.flush();
+  const snap = batches[0].snapshot!;
+  assert.deepEqual(snap.namespaces["/"].sockets, [{ sid: "A", label: "Alice", rooms: ["room-1"] }]);
+});
+
+test("observe aussi les joueurs déjà connectés au branchement", async () => {
+  const io = new FakeServer();
+  io.of("/").connect("early");
+  const batches: Batch[] = [];
+  const observer = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
+  io.of("/").sockets.get("early")!.receive("hello");
+  await observer.flush();
+  const evs = batches.flatMap((b) => b.events);
+  assert.ok(evs.some((e) => e.k === "connect" && e.sid === "early"));
+  assert.ok(evs.some((e) => e.k === "in" && e.sid === "early" && e.ev === "hello"));
+});
+
+test("collecteur en panne : le jeu continue et les pertes sont comptées dans le lot suivant", async () => {
+  let fail = true;
+  const batches: Batch[] = [];
+  const io = new FakeServer();
+  const observer = observe(io, {
+    flushIntervalMs: 60_000,
+    transport: (b) => { if (fail) throw new Error("down"); batches.push(b); },
+  });
+  const s = io.of("/").connect("A");
+  s.receive("move");
+  s.receive("move");
+  await observer.flush();          // échoue : connect + 2 in perdus
+  fail = false;
+  s.receive("move");
+  await observer.flush();
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].dropped, 3);
+  assert.equal(batches[0].events.length, 1);
+  assert.ok(batches[0].snapshot, "instantané renvoyé quand le collecteur revient");
+  assert.equal(observer.stats().batchesFailed, 1);
+});
+
+test("tampon borné : au-delà de maxBuffer, les événements sont perdus et comptés", async () => {
+  const { nsp, observer, batches } = setup({ maxBuffer: 5 });
+  const s = nsp.connect("A");          // 1 événement
+  for (let i = 0; i < 10; i++) s.receive("move");
+  await observer.flush();
+  assert.equal(batches[0].events.length, 5);
+  assert.equal(batches[0].dropped, 6);
+});
+
+test("stop() détache le module et rend broadcast d'origine", async () => {
+  const { nsp, observer, batches } = setup();
+  const original = FakeAdapter.prototype.broadcast;
+  await observer.stop();
+  assert.equal(nsp.adapter.broadcast, original);
+  const before = batches.flatMap((b) => b.events).length;
+  nsp.connect("late").receive("move");
+  await observer.flush();
+  assert.equal(batches.flatMap((b) => b.events).length, before);
+});
+
+test("une erreur dans label() ne casse pas le jeu", async () => {
+  const { nsp, observer, events } = setup({ label: () => { throw new Error("boom"); } });
+  nsp.connect("A");
+  await observer.flush();
+  assert.ok(events().some((e) => e.k === "connect" && e.label === undefined));
+});
+
+test("le nom du joueur est lu après le gestionnaire de connexion du jeu", async () => {
+  const io = new FakeServer();
+  const batches: Batch[] = [];
+  const observer = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, label: (s) => s.data?.name });
+  // Le jeu enregistre son gestionnaire après le module, comme dans un vrai serveur.
+  io.of("/").on("connection", (s: FakeSocket) => { s.data.name = "Alice"; });
+  io.of("/").connect("A");
+  await observer.flush();
+  const connect = batches.flatMap((b) => b.events).find((e) => e.k === "connect");
+  assert.equal(connect?.k === "connect" && connect.label, "Alice");
+});
+
+test("le collecteur peut demander un instantané au lot suivant", async () => {
+  const batches: Batch[] = [];
+  let ask = false;
+  const io = new FakeServer();
+  const observer = observe(io, {
+    flushIntervalMs: 60_000,
+    snapshotIntervalMs: 60_000,
+    transport: (b) => { batches.push(b); return ask ? { snapshot: true } : undefined; },
+  });
+  const s = io.of("/").connect("A");
+  await observer.flush();                 // 1er lot : instantané
+  s.receive("move"); await observer.flush(); // 2e lot : pas d'instantané
+  ask = true;
+  s.receive("move"); await observer.flush(); // 3e lot : le collecteur demande
+  ask = false;
+  s.receive("move"); await observer.flush(); // 4e lot : instantané envoyé
+  assert.deepEqual(batches.map((b) => !!b.snapshot), [true, false, false, true]);
+});
+
+test("envoi HTTP : lots reçus, demande d'instantané, collecteur absent", async () => {
+  const { createServer } = await import("node:http");
+  const received: Batch[] = [];
+  let askSnapshot = true;
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      received.push(JSON.parse(Buffer.concat(chunks).toString()));
+      if (askSnapshot) res.writeHead(200, { "content-type": "application/json" }).end('{"snapshot":true}');
+      else res.writeHead(204).end();
+      askSnapshot = false;
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const port = (server.address() as { port: number }).port;
+
+  const io = new FakeServer();
+  const observer = observe(io, { collectorUrl: `http://127.0.0.1:${port}/ingest`, flushIntervalMs: 60_000, snapshotIntervalMs: 60_000 });
+  const s = io.of("/").connect("A");
+  await observer.flush();                      // instantané initial ; le collecteur en redemande un
+  s.receive("move"); await observer.flush();   // instantané renvoyé
+  s.receive("move"); await observer.flush();   // plus d'instantané
+  assert.deepEqual(received.map((b) => !!b.snapshot), [true, true, false]);
+  assert.equal(received[0].events[0].k, "connect");
+
+  await new Promise<void>((r) => server.close(() => r()));
+  s.receive("move"); await observer.flush();   // collecteur absent : échec compté, pas d'exception
+  assert.equal(observer.stats().batchesFailed, 1);
+  await observer.stop();
+});
+
+test("un adaptateur remplacé après le branchement (Redis…) est suivi", async () => {
+  const { nsp, observer, events } = setup();
+  const a = nsp.connect("A");
+  const b = nsp.connect("B");
+  // Comme io.adapter(createAdapter()) : Socket.IO réassigne nsp.adapter.
+  const next = new FakeAdapter(nsp);
+  for (const [room, ids] of nsp.adapter.rooms) for (const id of ids) next.addAll(id, room);
+  nsp.adapter = next;
+  a.join("room-1"); b.join("room-1");
+  a.to("room-1").emit("state", {});
+  await observer.flush();
+  const got = events();
+  assert.ok(got.some((e) => e.k === "join" && e.room === "room-1"), "entrées en room vues sur le nouvel adaptateur");
+  const bcast = got.find((e) => e.k === "bcast");
+  assert.ok(bcast && bcast.k === "bcast" && bcast.n === 1 && bcast.from === "A");
+  assert.equal(got.filter((e) => e.k === "out").length, 0);
+  await observer.stop();
+  assert.equal(nsp.adapter, next, "stop() laisse en place l'adaptateur du jeu");
+});
+
+test("observe() appelé deux fois sur le même serveur : un seul observateur", async () => {
+  const io = new FakeServer();
+  const batches: Batch[] = [];
+  const first = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
+  const second = observe(io, { transport: () => { throw new Error("ne doit pas servir"); } });
+  assert.equal(second, first);
+  io.of("/").connect("A").receive("move");
+  await first.flush();
+  assert.equal(batches.flatMap((b) => b.events).filter((e) => e.k === "in").length, 1, "pas de double comptage");
+  await first.stop();
+  assert.notEqual(observe(io, { transport: () => {} }), first, "après stop(), un nouveau branchement est possible");
+});
