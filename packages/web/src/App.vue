@@ -10,6 +10,7 @@ import TimelineChart from "./components/TimelineChart.vue";
 import EventConsole from "./components/EventConsole.vue";
 import EventDetail from "./components/EventDetail.vue";
 import NetworkMap from "./components/NetworkMap.vue";
+import SessionBar from "./components/SessionBar.vue";
 import { useSockpit } from "./composables/useSockpit.js";
 import { LARGE, SMALL } from "./data/generator.js";
 import { KINDS, KIND_LABELS, clock } from "./data/describe.js";
@@ -47,7 +48,11 @@ const sourceLabel = computed(() => ({
   live: "collecteur",
   offline: "collecteur injoignable…",
   idle: "direct en pause (onglet caché)",
+  session: "session enregistrée",
 })[s.source.value]);
+
+const SPEEDS = [0.25, 0.5, 1, 2, 4];
+const hasCollector = computed(() => s.source.value !== "fake");
 
 const series = computed(() => (void s.version.value, s.recording.value.series()));
 const counters = computed(() => (void s.version.value, s.recording.value.lastCounters));
@@ -79,14 +84,33 @@ function toggleKind(k: (typeof KINDS)[number]) {
       </label>
       <button v-if="s.live.value" @click="s.pause">⏸ Pause</button>
       <button v-else class="live" @click="s.goLive">● Revenir au direct</button>
-      <button @click="s.trigger()">Déclencher un enregistrement</button>
+      <template v-if="!s.live.value">
+        <button v-if="!s.playing.value" @click="s.play">▶ Lire</button>
+        <button v-else @click="s.stopPlay">⏸ Arrêter la lecture</button>
+        <select v-model.number="s.speed.value" aria-label="Vitesse de lecture">
+          <option v-for="v in SPEEDS" :key="v" :value="v">× {{ fr(v, 2) }}</option>
+        </select>
+      </template>
+      <button v-if="s.source.value !== 'session'" @click="s.trigger()">Déclencher un enregistrement</button>
       <span v-if="s.skipped.value" class="stats warn">{{ fr(s.skipped.value) }} lots non reçus (page trop lente)</span>
       <span class="stats" v-if="counters">
         {{ fr(counters.players) }} joueurs · {{ fr(counters.groups) }} groupes · {{ fr(perSecond) }} messages/s
         <template v-if="counters.load"> · module {{ fr(counters.load.cpu, 2) }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
       </span>
-      <span class="where">{{ s.live.value ? "direct" : `pause à ${clock(s.cursor.value ?? 0)}` }}</span>
+      <span class="where">{{ s.live.value ? "direct" : `${s.playing.value ? `lecture × ${fr(s.speed.value, 2)}` : "pause"} à ${clock(s.cursor.value ?? 0)}` }}</span>
     </header>
+
+    <SessionBar
+      v-if="hasCollector"
+      :sessions="s.sessions.value"
+      :current="s.currentSession.value"
+      :recording="s.recordingSession.value"
+      @freeze="s.freeze()"
+      @record="s.startRecording()"
+      @stop="s.stopRecording()"
+      @open="s.openSession"
+      @remove="s.deleteSession"
+    />
 
     <TimelineChart :data="series" :cursor="s.cursor.value" :live="s.live.value" @seek="s.seek" />
 

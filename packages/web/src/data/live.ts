@@ -16,7 +16,22 @@ export interface AgentSummary {
   lastCounters?: Counters;
 }
 
+/** Session enregistrée par le collecteur (packages/collector/src/sessions.ts). */
+export interface SessionInfo {
+  id: number;
+  name: string;
+  /** "freeze" : boîte noire figée ; "manual" : enregistrée jusqu'à l'arrêt ; "trigger" : autour d'un déclenchement */
+  kind: "freeze" | "manual" | "trigger";
+  reason: string | null;
+  startedAt: number;
+  endedAt: number | null;
+  until: number | null;
+  batches: number;
+  events: number;
+}
+
 export type LiveMessage =
-  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number }
+  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[] }
+  | { type: "sessions"; t: number; sessions: SessionInfo[] }
   | { type: "batches"; t: number; batches: Batch[] }
   | { type: "lag"; t: number; skipped: number };

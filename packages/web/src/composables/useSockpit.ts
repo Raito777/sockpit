@@ -12,7 +12,7 @@ import { FakeGame, type Scenario } from "../data/generator.js";
 import { Recording, indexAt } from "../data/recording.js";
 import { emptyFilter, matches } from "../data/filter.js";
 import { KINDS } from "../data/describe.js";
-import type { LiveMessage } from "../data/live.js";
+import type { LiveMessage, SessionInfo } from "../data/live.js";
 
 export function useSockpit(options: { maxEvents?: number } = {}) {
   const recording = shallowRef(markRaw(new Recording(options.maxEvents)));
@@ -69,6 +69,8 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   }
 
   function goLive() {
+    if (source.value === "session") return backToLive();
+    stopPlay();
     live.value = true;
     cursor.value = null;
   }
@@ -83,9 +85,15 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   /**
    * "fake" : faux jeu ; "live" : collecteur ; "offline" : collecteur perdu, reconnexion en cours ;
-   * "idle" : onglet caché depuis longtemps, direct débranché (le module revient en veille).
+   * "idle" : onglet caché depuis longtemps, direct débranché (le module revient en veille) ;
+   * "session" : relecture d'une session enregistrée.
    */
-  const source = ref<"fake" | "live" | "offline" | "idle">("fake");
+  const source = ref<"fake" | "live" | "offline" | "idle" | "session">("fake");
+  /** sessions enregistrées par le collecteur, et celle qu'on relit */
+  const sessions = shallowRef<SessionInfo[]>([]);
+  const currentSession = shallowRef<SessionInfo | null>(null);
+  /** enregistrement manuel en cours (bouton « Enregistrer ») */
+  const recordingSession = computed(() => sessions.value.find((x) => x.kind === "manual" && x.endedAt === null) ?? null);
   /** lots que le collecteur n'a pas pu envoyer à cette page (page trop lente) */
   const skipped = ref(0);
   let ws: WebSocket | undefined;
@@ -122,7 +130,10 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
         return;
       }
       if (msg.type === "hello") {
+        sessions.value = msg.sessions ?? [];
         for (const b of msg.history) if (b.t > (lastBatchT.get(b.agent.id) ?? -Infinity)) ingest(b);
+      } else if (msg.type === "sessions") {
+        sessions.value = msg.sessions;
       } else if (msg.type === "batches") {
         for (const b of msg.batches) ingest(b);
       } else if (msg.type === "lag") {
@@ -162,6 +173,95 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     socket?.close();
   }
 
+  /* ----- Sessions enregistrées ----- */
+
+  async function api<T>(method: string, path: string): Promise<T | undefined> {
+    try {
+      const res = await fetch(path, { method });
+      return res.ok ? ((await res.json()) as T) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function refreshSessions() {
+    const list = await api<SessionInfo[]>("GET", "/api/sessions");
+    if (list) sessions.value = list;
+  }
+
+  /** Fige la boîte noire du collecteur (les dernières minutes) en session. */
+  const freeze = (name = "") => api<SessionInfo>("POST", `/api/sessions/freeze?name=${encodeURIComponent(name)}`).then(refreshSessions);
+  const startRecording = (name = "") => api<SessionInfo>("POST", `/api/sessions/record?name=${encodeURIComponent(name)}`).then(refreshSessions);
+  async function stopRecording() {
+    const r = recordingSession.value;
+    if (r) await api("POST", `/api/sessions/${r.id}/stop`);
+    await refreshSessions();
+  }
+
+  /** Relit une session : le direct est débranché, la frise couvre toute la session. */
+  async function openSession(id: number) {
+    const data = await api<{ session: SessionInfo; batches: Batch[] }>("GET", `/api/sessions/${id}`);
+    if (!data) return;
+    stopFake();
+    disconnectLive();
+    stopPlay();
+    reset();
+    lastBatchT.clear();
+    source.value = "session";
+    currentSession.value = data.session;
+    for (const b of data.batches) ingest(b);
+    const events = recording.value.events;
+    seek(events.length ? events[0].t : data.session.startedAt);
+  }
+
+  async function deleteSession(id: number) {
+    await api("DELETE", `/api/sessions/${id}`);
+    if (currentSession.value?.id === id) backToLive();
+    await refreshSessions();
+  }
+
+  /** Quitte la relecture d'une session et revient au direct du collecteur. */
+  function backToLive() {
+    currentSession.value = null;
+    stopPlay();
+    if (liveUrl) connectLive(liveUrl);
+  }
+
+  /* ----- Lecture (relecture au ralenti ou en accéléré) ----- */
+
+  const playing = ref(false);
+  /** vitesse de lecture : 1 = temps réel */
+  const speed = ref(1);
+  let player: ReturnType<typeof setInterval> | undefined;
+  const PLAY_TICK_MS = 50;
+
+  /** Lit à partir du curseur ; s'arrête à la fin (en direct : rejoint le direct). */
+  function play() {
+    const events = recording.value.events;
+    if (!events.length) return;
+    if (live.value || cursor.value === null || cursor.value >= events[events.length - 1].t) seek(events[0].t);
+    stopPlay();
+    playing.value = true;
+    player = setInterval(() => {
+      const list = recording.value.events;
+      const end = list.length ? list[list.length - 1].t : 0;
+      const next = (cursor.value ?? end) + PLAY_TICK_MS * speed.value;
+      if (next >= end) {
+        stopPlay();
+        if (source.value === "session") cursor.value = end;
+        else goLive();
+        return;
+      }
+      cursor.value = next;
+    }, PLAY_TICK_MS);
+  }
+
+  function stopPlay() {
+    if (player) clearInterval(player);
+    player = undefined;
+    playing.value = false;
+  }
+
   /** Bouton « déclencher » : le collecteur le transmet au module, le faux jeu le simule. */
   async function trigger(reason = "bouton de la page") {
     if (source.value === "fake") return triggerFake(reason);
@@ -197,7 +297,9 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   return {
     recording, version, live, cursor, cursorIndex, selected, filter, filtered, scenario, source, skipped,
+    sessions, currentSession, recordingSession, playing, speed,
     ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake, connectLive, disconnectLive, trigger, setHidden,
+    refreshSessions, freeze, startRecording, stopRecording, openSession, deleteSession, backToLive, play, stopPlay,
   };
 }
 

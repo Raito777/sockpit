@@ -1,0 +1,86 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { mount } from "@vue/test-utils";
+import type { Batch } from "@sockpit/protocol";
+import { useSockpit } from "../src/composables/useSockpit.js";
+import { FakeGame, SMALL } from "../src/data/generator.js";
+import SessionBar from "../src/components/SessionBar.vue";
+import type { SessionInfo } from "../src/data/live.js";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const session = (over: Partial<SessionInfo> = {}): SessionInfo => ({
+  id: 7, name: "", kind: "trigger", reason: "error: TypeError: x", startedAt: 1_000, endedAt: 61_000, until: 61_000, batches: 10, events: 1234, ...over,
+});
+
+function batches(seconds: number): Batch[] {
+  const game = new FakeGame(SMALL);
+  const out: Batch[] = [];
+  for (let t = 100; t <= seconds * 1000; t += 100) out.push(game.next(t));
+  return out;
+}
+
+describe("sessions enregistrées", () => {
+  test("ouvrir une session : direct débranché, frise sur toute la session, curseur au début", async () => {
+    const data = batches(5);
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: session(), batches: data }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const s = useSockpit();
+    await s.openSession(7);
+    expect(fetchMock).toHaveBeenCalledWith("/api/sessions/7", { method: "GET" });
+    expect(s.source.value).toBe("session");
+    expect(s.currentSession.value?.id).toBe(7);
+    expect(s.live.value).toBe(false);
+    expect(s.recording.value.events.length).toBe(data.flatMap((b) => b.events).length);
+    expect(s.cursor.value).toBe(s.recording.value.events[0].t);
+  });
+
+  test("lecture : le curseur avance à la vitesse choisie et s'arrête à la fin de la session", async () => {
+    vi.useFakeTimers();
+    const data = batches(5);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ session: session(), batches: data }))));
+    const s = useSockpit();
+    await s.openSession(7);
+    const start = s.cursor.value!;
+    s.speed.value = 0.5;
+    s.play();
+    vi.advanceTimersByTime(1_000);
+    expect(s.cursor.value! - start).toBeCloseTo(500, -1);
+    s.speed.value = 4;
+    vi.advanceTimersByTime(1_000);
+    expect(s.cursor.value! - start).toBeCloseTo(4_500, -1);
+    vi.advanceTimersByTime(5_000);
+    expect(s.playing.value).toBe(false);
+    expect(s.cursor.value).toBe(s.recording.value.events.at(-1)!.t);
+    expect(s.source.value).toBe("session");
+  });
+
+  test("lecture en direct : rejoint le direct en arrivant au bout", () => {
+    vi.useFakeTimers();
+    const s = useSockpit();
+    for (const b of batches(3)) s.ingest(b);
+    s.seek(2_500);
+    s.speed.value = 4;
+    s.play();
+    vi.advanceTimersByTime(1_000);
+    expect(s.live.value).toBe(true);
+    expect(s.playing.value).toBe(false);
+  });
+
+  test("barre des sessions : libellés en texte, enregistrement en cours, suppression confirmée", async () => {
+    const hostile = session({ id: 3, kind: "trigger", reason: 'game: <img src=x onerror="alert(1)">' });
+    const rec = session({ id: 4, kind: "manual", endedAt: null, startedAt: Date.now() - 65_000 });
+    const w = mount(SessionBar, { props: { sessions: [rec, hostile], current: hostile, recording: rec } });
+    expect(w.find("img").exists()).toBe(false);
+    expect(w.text()).toContain("<img src=x");
+    expect(w.text()).toContain("déclenchement");
+    expect(w.text()).toMatch(/Arrêter \(1:0[45]\)/);
+    vi.stubGlobal("confirm", () => true);
+    await w.find("button.danger").trigger("click");
+    expect(w.emitted("remove")![0]).toEqual([3]);
+    await w.find("select").setValue("4");
+    expect(w.emitted("open")![0]).toEqual([4]);
+  });
+});
