@@ -1,5 +1,5 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": "./tsconfig.base.json",
   "compilerOptions": { "noEmit": false, "outDir": "out", "rootDir": "." },
-  "include": ["src", "test", "bench"]
+  "include": ["bench", "packages/agent/src"]
 }

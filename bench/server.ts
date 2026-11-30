@@ -11,7 +11,7 @@
 import { createServer } from "node:http";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { Server } from "socket.io";
-import { observe } from "../src/agent/index.js";
+import { observe } from "../packages/agent/src/index.js";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const ROOMS = Number(process.env.ROOMS ?? 100);

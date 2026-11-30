@@ -15,7 +15,7 @@
  */
 
 import { createServer } from "node:http";
-import type { Batch, Counters, ObsEvent } from "../src/agent/types.js";
+import type { Batch, Counters, ObsEvent } from "@sockpit/protocol";
 
 const PORT = Number(process.env.PORT ?? 4700);
 const REPORT_MS = 5_000;

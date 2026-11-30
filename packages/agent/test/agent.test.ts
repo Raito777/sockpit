@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { observe, type Batch, type ObsEvent } from "../src/agent/index.js";
+import { observe, type Batch, type ObsEvent } from "../src/index.js";
 
 type Fn = (...a: any[]) => void;
 
@@ -314,7 +314,7 @@ test("observe() appelé deux fois sur le même serveur : un seul observateur", a
 /* ---------- Durcissement (étape 3, bloc A) ---------- */
 
 test("taille : coût borné sur des données hostiles, jamais d'erreur", async () => {
-  const { estimateSize } = await import("../src/agent/size.js");
+  const { estimateSize } = await import("../src/size.js");
   const huge: Record<string, number> = {};
   for (let i = 0; i < 500_000; i++) huge[`k${i}`] = i;
   const bigArray = new Array(5_000_000).fill(1);
@@ -534,7 +534,7 @@ test("le collecteur peut déclencher un enregistrement par sa réponse", async (
 });
 
 test("trigger() exporté atteint tous les serveurs observés", async () => {
-  const { trigger } = await import("../src/agent/index.js");
+  const { trigger } = await import("../src/index.js");
   const one = setupAuto(() => undefined);
   const two = setupAuto(() => undefined);
   trigger("depuis le jeu");

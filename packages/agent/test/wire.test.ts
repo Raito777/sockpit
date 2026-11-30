@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { Server, type Socket } from "socket.io";
 import { io as connect } from "socket.io-client";
-import { observe, type Batch, type ObsEvent } from "../src/agent/index.js";
+import { observe, type Batch, type ObsEvent } from "../src/index.js";
 
 async function setup() {
   const http = createServer();

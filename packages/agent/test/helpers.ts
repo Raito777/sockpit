@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Batch } from "../src/agent/index.js";
+import type { Batch } from "../src/index.js";
 
 const ext = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
 export const registerPath = fileURLToPath(new URL(`../src/register${ext}`, import.meta.url));

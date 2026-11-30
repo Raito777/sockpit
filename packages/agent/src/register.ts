@@ -20,7 +20,7 @@
  */
 
 import Module from "node:module";
-import { isObserved, observe, type ObserveOptions } from "./agent/index.js";
+import { isObserved, observe, type ObserveOptions } from "./index.js";
 
 const env = process.env;
 

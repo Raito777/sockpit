@@ -26,7 +26,7 @@ const byId = new Map(profile.nodes.map((n) => [n.id, n]));
 const parent = new Map<number, number>();
 for (const n of profile.nodes) for (const c of n.children ?? []) parent.set(c, n.id);
 
-const isModule = (n: CpuNode) => /[\\/]src[\\/]agent[\\/]|[\\/]dist[\\/]agent[\\/]/.test(n.callFrame.url);
+const isModule = (n: CpuNode) => /[\\/]agent[\\/](src|dist)[\\/]/.test(n.callFrame.url);
 const isAdapter = (n: CpuNode) => n.callFrame.url.includes("socket.io-adapter");
 const isHttpClient = (n: CpuNode) => /undici|_http_client|_http_agent/.test(n.callFrame.url);
 
