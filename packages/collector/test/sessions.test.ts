@@ -69,6 +69,7 @@ test("enregistrer puis arrêter ; arrêt automatique à la durée maximale", asy
 test("déclenchement du module : 30 s avant (boîte noire) et 30 s après, une seule session si ça se répète", async () => {
   const { c, post } = await start({ triggerBeforeMs: 5_000, triggerAfterMs: 200 });
   try {
+    const t0 = Date.now();
     await post(batch([move()]));
     await post(batch([move(), { k: "trigger", t: Date.now(), source: "error", reason: "TypeError: x is undefined" }]));
     await post(batch([move()]));
@@ -82,6 +83,7 @@ test("déclenchement du module : 30 s avant (boîte noire) et 30 s après, une s
     const s = c.sessions.get(list[0].id)!;
     assert.ok(s.endedAt);
     assert.equal(s.batches, 4, "le lot d'avant, celui du déclenchement, et les deux suivants");
+    assert.ok(s.startedAt >= t0, "le début est le premier événement gardé, pas 30 s avant si la boîte noire couvre moins");
   } finally {
     await c.close();
   }

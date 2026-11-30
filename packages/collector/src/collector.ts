@@ -191,11 +191,22 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     announce();
   };
 
-  /** Copie de la boîte noire depuis `from` (heure de réception). */
+  /**
+   * Copie de la boîte noire depuis `from` (heure de réception) ; le début de la session devient
+   * le premier événement copié (la boîte noire peut couvrir moins que demandé).
+   */
   const copyBlackBox = (id: number, from: number) => {
     const items: Stored[] = [];
-    for (let i = head; i < blackBox.length; i++) if (blackBox[i].at >= from) items.push(blackBox[i]);
+    let first = Infinity;
+    for (let i = head; i < blackBox.length; i++) {
+      const s = blackBox[i];
+      if (s.at < from) continue;
+      items.push(s);
+      first = Math.min(first, s.at);
+      for (const e of s.batch.events) if (e.t < first) first = e.t;
+    }
     store.appendMany(id, items);
+    if (first !== Infinity) store.setStart(id, first);
   };
 
   /** Chaque lot reçu : ajouté aux enregistrements en cours ; un `trigger` en démarre un. */
@@ -214,7 +225,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       return;
     }
     const from = now - triggerBeforeMs;
-    const s = store.create("", "trigger", Math.min(from, trig.t - triggerBeforeMs), now + triggerAfterMs, reason);
+    const s = store.create("", "trigger", from, now + triggerAfterMs, reason);
     active.set(s.id, { until: now + triggerAfterMs, kind: "trigger", startedAt: now });
     // Le lot courant est déjà dans la boîte noire : la copie l'inclut.
     copyBlackBox(s.id, from);
@@ -254,7 +265,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const from = now - Math.min((q.seconds ?? Infinity) * 1000, blackBoxMs);
     const first = blackBox.slice(head).find((s) => s.at >= from);
     if (!first) return reply.code(409).send({ error: "boîte noire vide" });
-    const s = store.create(q.name ?? "", "freeze", Math.min(...first.batch.events.map((e) => e.t), first.at), null);
+    const s = store.create(q.name ?? "", "freeze", first.at, null);
     copyBlackBox(s.id, from);
     store.finish(s.id, now);
     announce();

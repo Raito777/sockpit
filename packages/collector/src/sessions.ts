@@ -77,6 +77,7 @@ export class SessionStore {
       append: this.db.prepare("INSERT INTO batches (session_id, at, agent, seq, events, body) VALUES (?, ?, ?, ?, ?, ?)"),
       count: this.db.prepare("UPDATE sessions SET batches = batches + 1, events = events + ? WHERE id = ?"),
       finish: this.db.prepare("UPDATE sessions SET ended_at = ? WHERE id = ? AND ended_at IS NULL"),
+      start: this.db.prepare("UPDATE sessions SET started_at = ? WHERE id = ?"),
       get: this.db.prepare("SELECT * FROM sessions WHERE id = ?"),
       list: this.db.prepare("SELECT * FROM sessions ORDER BY id DESC"),
       open: this.db.prepare("SELECT * FROM sessions WHERE ended_at IS NULL"),
@@ -109,6 +110,11 @@ export class SessionStore {
       this.db.exec("ROLLBACK");
       throw err;
     }
+  }
+
+  /** Début réellement couvert (premier événement copié), connu après la copie. */
+  setStart(id: number, startedAt: number) {
+    this.st.start.run(startedAt, id);
   }
 
   finish(id: number, endedAt: number) {
