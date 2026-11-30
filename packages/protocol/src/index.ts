@@ -109,7 +109,7 @@ export const SnapshotSchema = Type.Object({
 }, { description: "état complet : clients connectés et leurs groupes, par espace (mode détail seulement)" });
 
 export const ShedSchema = Type.Union([Type.Literal("cause"), Type.Literal("wire")], {
-  description: "fonction coupée par le plafond de coût : lien cause → effet, puis écriture sur le réseau",
+  description: "fonction coupée par le plafond de coût : écriture sur le réseau, puis lien cause → effet",
 });
 
 export const TypeCounterSchema = Type.Object({

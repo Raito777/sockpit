@@ -1,5 +1,5 @@
 /**
- * Plafond de coût : le module estime son propre coût et coupe le lien cause → effet, puis
+ * Plafond de coût : le module estime son propre coût et coupe l'écriture sur le réseau, puis
  * l'écriture sur le réseau, au-delà du plafond ; il les rétablit quand la charge baisse.
  * La charge est simulée par un transport qui occupe le processeur à chaque lot (temps compté
  * par le module comme préparation du lot).
@@ -59,7 +59,7 @@ async function until(cond: () => boolean, ms = 5_000) {
   }
 }
 
-test("plafond : coupe la cause puis l'écriture sur le réseau, les rétablit quand la charge baisse", async () => {
+test("plafond : coupe l'écriture sur le réseau puis la cause, les rétablit quand la charge baisse", async () => {
   const io = new FakeServer();
   const batches: Batch[] = [];
   let load = 10; // ms de processeur par lot, toutes les ~20 ms : bien au-delà de 3 %
@@ -75,12 +75,12 @@ test("plafond : coupe la cause puis l'écriture sur le réseau, les rétablit qu
     assert.equal(a.conn.listenerCount("packetCreate"), 1, "écriture sur le réseau suivie au départ");
 
     await until(() => observer.stats().shed.length === 2);
-    assert.deepEqual(observer.stats().shed, ["cause", "wire"], "la cause est coupée d'abord");
+    assert.deepEqual(observer.stats().shed, ["wire", "cause"], "l'écriture sur le réseau est coupée d'abord");
     assert.ok(observer.stats().cpu > 3, `coût estimé ${observer.stats().cpu} %`);
     assert.equal(a.conn.listenerCount("packetCreate"), 0, "écouteurs par paquet retirés");
     assert.equal(a.conn.transport.listenerCount("drain"), 0);
     const loaded = batches.findLast((b) => b.counters)!.counters!;
-    assert.deepEqual(loaded.load?.shed, ["cause", "wire"], "signalé dans les compteurs");
+    assert.deepEqual(loaded.load?.shed, ["wire", "cause"], "signalé dans les compteurs");
 
     // Cause coupée : le message entrant ne porte plus d'id.
     a.receive("move");
@@ -91,10 +91,11 @@ test("plafond : coupe la cause puis l'écriture sur le réseau, les rétablit qu
     // La charge baisse : rétablissement dans l'ordre inverse.
     load = 0;
     await until(() => observer.stats().shed.length === 1);
-    assert.deepEqual(observer.stats().shed, ["cause"], "l'écriture sur le réseau revient d'abord");
+    assert.deepEqual(observer.stats().shed, ["wire"], "la cause revient d'abord");
+    assert.equal(a.conn.listenerCount("packetCreate"), 0, "l'écriture sur le réseau reste coupée");
+    await until(() => observer.stats().shed.length === 0);
     assert.equal(a.conn.listenerCount("packetCreate"), 1);
     assert.equal(a.conn.transport.listenerCount("drain"), 1);
-    await until(() => observer.stats().shed.length === 0);
     a.receive("move");
     await until(() => batches.flatMap((b) => b.events).filter((e) => e.k === "in").length === 2);
     const again = batches.flatMap((b) => b.events).filter((e) => e.k === "in")[1];

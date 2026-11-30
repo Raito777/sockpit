@@ -145,8 +145,9 @@ export interface ObserveOptions {
   /**
    * Plafond de coût du module, en part d'un cœur (0.03 = 3 %). Le module estime son propre coût
    * (temps passé dans ses écouteurs, mesuré sur un appel sur 32, et dans la préparation des lots)
-   * sur une fenêtre glissante de `windowMs`. Au-delà du plafond, il désactive d'abord le lien
-   * cause → effet, puis l'écriture sur le réseau, et le signale dans les compteurs (`load`).
+   * sur une fenêtre glissante de `windowMs`. Au-delà du plafond, il désactive d'abord l'écriture
+   * sur le réseau (ses écouteurs, appelés à chaque paquet, sont ce qui coûte), puis le lien
+   * cause → effet, et le signale dans les compteurs (`load`).
    * Il les rétablit, dans l'ordre inverse, quand son coût repasse sous la moitié du plafond depuis
    * au moins `holdMs` (doublé à chaque rechute, 10 minutes au plus).
    * Défaut : { maxCpu: 0.03, windowMs: 5 000, holdMs: 30 000 }. false = pas de plafond.
@@ -1125,7 +1126,7 @@ const UNNAMED = "(sans nom)";
 const MAX_EV_LENGTH = 100;
 
 /** Ordre de coupure des fonctions quand le module dépasse son plafond de coût. */
-const SHED_ORDER: readonly Shed[] = ["cause", "wire"];
+const SHED_ORDER: readonly Shed[] = ["wire", "cause"];
 /** Un appel d'écouteur mesuré sur SAMPLE_EVERY (puissance de 2). */
 const SAMPLE_EVERY = 32;
 /** Durée maximale retenue pour un appel mesuré (ms). */
