@@ -29,7 +29,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les quatre paquets
-npm test            # 81 tests : format (4), module (44), collecteur (8, dont un de bout en bout), page (25, Vitest)
+npm test            # 91 tests : format (4), module (44), collecteur (12, dont un de bout en bout), page (31, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
 npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
 npm run dev         # la page en développement (Vite) : http://localhost:5173
@@ -42,7 +42,21 @@ npm start                      # compile, puis collecteur + page sur http://loca
 npm run collector              # le collecteur sans compiler (tsx), pendant le développement
 ```
 
-Côté jeu : `SOCKPIT_URL=http://127.0.0.1:4700/ingest` (voir « Brancher le module sur le jeu »). Dès qu'une page est ouverte, le collecteur répond `{"detail":true}` au module, qui envoie alors chaque événement ; page fermée, il revient en veille. La page reçoit les 30 dernières secondes à l'ouverture, puis les lots en direct (regroupés toutes les 100 ms). Le bouton « Déclencher un enregistrement » est transmis au module. Le collecteur garde les **5 dernières minutes** en mémoire (boîte noire) ; l'enregistrement en sessions SQLite viendra à l'étape 7.
+Côté jeu : `SOCKPIT_URL=http://127.0.0.1:4700/ingest` (voir « Brancher le module sur le jeu »). Dès qu'une page est ouverte, le collecteur répond `{"detail":true}` au module, qui envoie alors chaque événement ; page fermée, il revient en veille. La page reçoit les 30 dernières secondes à l'ouverture, puis les lots en direct (regroupés toutes les 100 ms). Le bouton « Déclencher un enregistrement » est transmis au module. Le collecteur garde les **5 dernières minutes** en mémoire (boîte noire).
+
+### Sessions enregistrées et relecture
+
+Le collecteur enregistre des **sessions** dans un fichier SQLite (`node:sqlite`, sans dépendance) :
+
+| Comment | Ce qui est gardé |
+| --- | --- |
+| Bouton « Figer les 5 dernières minutes » | la boîte noire du collecteur |
+| Bouton « ● Enregistrer », puis « ■ Arrêter » | de maintenant jusqu'à l'arrêt (10 minutes au plus) |
+| Automatique, à chaque déclenchement du module (erreur du jeu, `sockpit.trigger()`, anomalie, bouton « Déclencher ») | 30 s avant et 30 s après ; un déclenchement pendant ce temps prolonge la même session |
+
+Dans la page, la liste « Sessions enregistrées » ouvre une session : la frise couvre toute la session, et **▶ Lire** la rejoue au curseur, au ralenti ou en accéléré (× 0,25 à × 4), avec la console, la carte et le détail. La lecture marche aussi sur le direct mis en pause (elle rejoint le direct à la fin). Les sessions sont gardées 30 jours (500 au plus). Taille : environ 18 Mo par minute avec 1 000 joueurs.
+
+API : `GET /api/sessions`, `GET /api/sessions/:id` (lots tels que le module les a envoyés), `POST /api/sessions/freeze?name=…&seconds=…`, `POST /api/sessions/record?name=…`, `POST /api/sessions/:id/stop`, `DELETE /api/sessions/:id`.
 
 | Variable du collecteur | Rôle | Défaut |
 | --- | --- | --- |
@@ -51,12 +65,14 @@ Côté jeu : `SOCKPIT_URL=http://127.0.0.1:4700/ingest` (voir « Brancher le mod
 | `SOCKPIT_TOKEN` | jeton exigé du module (`Authorization: Bearer …`, même valeur que `SOCKPIT_TOKEN` côté jeu) | aucun |
 | `SOCKPIT_BLACKBOX_MS` | durée gardée en mémoire | `300000` (5 min) |
 | `SOCKPIT_WEB_ROOT` | dossier de la page compilée | `packages/web/dist` |
+| `SOCKPIT_DATA` | fichier SQLite des sessions | `data/sockpit.db` (`/data/sockpit.db` dans l'image) |
+| `SOCKPIT_RETENTION_DAYS` | conservation des sessions | `30` |
 
 Avec Docker (une seule image, collecteur + page) :
 
 ```bash
 docker build -t sockpit/sockpit .
-docker run --rm -p 127.0.0.1:4700:4700 sockpit/sockpit
+docker run --rm -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
 ```
 
 ## La page
