@@ -993,7 +993,14 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     if (next === detail) return;
     detail = next;
     // En revenant en veille, ce qui reste en tampon (fin d'un enregistrement) part au lot suivant.
-    if (next) snapshotWanted = true;
+    if (next) {
+      snapshotWanted = true;
+      // En détail, tout part au collecteur (qui garde sa boîte noire) : le tampon des dernières
+      // secondes ne sert plus et garderait inutilement plusieurs Mo. Un déclenchement l'a déjà vidé.
+      ring = [];
+      ringStart = 0;
+      ringBytes = 0;
+    }
   };
 
   const timer = setInterval(() => void flush(), flushIntervalMs);

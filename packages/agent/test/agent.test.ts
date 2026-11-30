@@ -406,6 +406,7 @@ test("le collecteur demande le détail : instantané puis chaque événement ; r
   await observer.flush();                         // veille
   admin = true;
   a.receive("move"); await observer.flush();      // la réponse fait passer en détail
+  assert.equal(observer.stats().recent, 0, "en détail, le tampon des dernières secondes est libéré");
   a.receive("move"); await observer.flush();      // détail : instantané + événement
   admin = false;
   a.receive("move"); await observer.flush();      // la réponse ramène en veille
