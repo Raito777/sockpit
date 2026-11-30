@@ -38,13 +38,47 @@ export interface Snapshot {
   >;
 }
 
+/** Compteurs d'un type de message sur la fenêtre (veille comme détail). */
+export interface TypeCounter {
+  /** sens : "in" (joueur → serveur), "out" (serveur → un joueur), "bcast" (serveur → groupes) */
+  dir: "in" | "out" | "bcast";
+  /** nom de l'événement ; "(autre)" regroupe les types au-delà du plafond */
+  ev: string;
+  /** nombre de messages */
+  n: number;
+  /** octets estimés (somme) */
+  bytes: number;
+  /** livraisons : 1 par envoi direct, n destinataires par diffusion, 0 pour un message entrant */
+  deliveries: number;
+}
+
+/** Compteurs agrégés, envoyés environ une fois par seconde, même sans administrateur (veille). */
+export interface Counters {
+  /** début et fin de la fenêtre couverte (ms) */
+  from: number;
+  to: number;
+  /** joueurs connectés et groupes non vides à la fin de la fenêtre (namespaces observés) */
+  players: number;
+  groups: number;
+  types: TypeCounter[];
+}
+
+/**
+ * Mode du module : "watch" (veille légère : compteurs seulement) ou "detail" (chaque événement).
+ * Le collecteur le choisit par sa réponse à chaque lot (`{ "detail": true }` quand un administrateur regarde).
+ */
+export type AgentMode = "watch" | "detail";
+
 export interface Batch {
   v: 0;
   agent: { id: string; host: string; pid: number };
   seq: number;
   t: number;
+  mode: AgentMode;
   /** événements perdus depuis le lot précédent (tampon plein ou collecteur injoignable) */
   dropped: number;
+  /** vide en veille */
   events: ObsEvent[];
   snapshot?: Snapshot;
+  counters?: Counters;
 }

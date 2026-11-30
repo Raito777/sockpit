@@ -94,7 +94,7 @@ class FakeServer extends EventEmitter {
 function setup(opts: Parameters<typeof observe>[1] = {}) {
   const io = new FakeServer();
   const batches: Batch[] = [];
-  const observer = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, ...opts });
+  const observer = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, ...opts });
   const events = () => batches.flatMap((b) => b.events);
   return { io, nsp: io.of("/"), observer, batches, events };
 }
@@ -157,7 +157,7 @@ test("observe aussi les joueurs déjà connectés au branchement", async () => {
   const io = new FakeServer();
   io.of("/").connect("early");
   const batches: Batch[] = [];
-  const observer = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
+  const observer = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
   io.of("/").sockets.get("early")!.receive("hello");
   await observer.flush();
   const evs = batches.flatMap((b) => b.events);
@@ -169,7 +169,7 @@ test("collecteur en panne : le jeu continue et les pertes sont comptées dans le
   let fail = true;
   const batches: Batch[] = [];
   const io = new FakeServer();
-  const observer = observe(io, {
+  const observer = observe(io, { mode: "detail",
     flushIntervalMs: 60_000,
     transport: (b) => { if (fail) throw new Error("down"); batches.push(b); },
   });
@@ -217,7 +217,7 @@ test("une erreur dans label() ne casse pas le jeu", async () => {
 test("le nom du joueur est lu après le gestionnaire de connexion du jeu", async () => {
   const io = new FakeServer();
   const batches: Batch[] = [];
-  const observer = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, label: (s) => s.data?.name });
+  const observer = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, label: (s) => s.data?.name });
   // Le jeu enregistre son gestionnaire après le module, comme dans un vrai serveur.
   io.of("/").on("connection", (s: FakeSocket) => { s.data.name = "Alice"; });
   io.of("/").connect("A");
@@ -230,7 +230,7 @@ test("le collecteur peut demander un instantané au lot suivant", async () => {
   const batches: Batch[] = [];
   let ask = false;
   const io = new FakeServer();
-  const observer = observe(io, {
+  const observer = observe(io, { mode: "detail",
     flushIntervalMs: 60_000,
     snapshotIntervalMs: 60_000,
     transport: (b) => { batches.push(b); return ask ? { snapshot: true } : undefined; },
@@ -263,7 +263,7 @@ test("envoi HTTP : lots reçus, demande d'instantané, collecteur absent", async
   const port = (server.address() as { port: number }).port;
 
   const io = new FakeServer();
-  const observer = observe(io, { collectorUrl: `http://127.0.0.1:${port}/ingest`, flushIntervalMs: 60_000, snapshotIntervalMs: 60_000 });
+  const observer = observe(io, { mode: "detail", collectorUrl: `http://127.0.0.1:${port}/ingest`, flushIntervalMs: 60_000, snapshotIntervalMs: 60_000 });
   const s = io.of("/").connect("A");
   await observer.flush();                      // instantané initial ; le collecteur en redemande un
   s.receive("move"); await observer.flush();   // instantané renvoyé
@@ -300,14 +300,14 @@ test("un adaptateur remplacé après le branchement (Redis…) est suivi", async
 test("observe() appelé deux fois sur le même serveur : un seul observateur", async () => {
   const io = new FakeServer();
   const batches: Batch[] = [];
-  const first = observe(io, { transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
-  const second = observe(io, { transport: () => { throw new Error("ne doit pas servir"); } });
+  const first = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
+  const second = observe(io, { mode: "detail", transport: () => { throw new Error("ne doit pas servir"); } });
   assert.equal(second, first);
   io.of("/").connect("A").receive("move");
   await first.flush();
   assert.equal(batches.flatMap((b) => b.events).filter((e) => e.k === "in").length, 1, "pas de double comptage");
   await first.stop();
-  assert.notEqual(observe(io, { transport: () => {} }), first, "après stop(), un nouveau branchement est possible");
+  assert.notEqual(observe(io, { mode: "detail", transport: () => {} }), first, "après stop(), un nouveau branchement est possible");
 });
 
 /* ---------- Durcissement (étape 3, bloc A) ---------- */
@@ -345,7 +345,7 @@ test("un écouteur du module qui échoue ne remonte rien au jeu", async () => {
 test("un collecteur qui réclame un instantané à chaque lot est limité", async () => {
   const batches: Batch[] = [];
   const io = new FakeServer();
-  const observer = observe(io, {
+  const observer = observe(io, { mode: "detail",
     flushIntervalMs: 60_000,
     snapshotIntervalMs: 60_000,
     minSnapshotIntervalMs: 80,
@@ -358,5 +358,80 @@ test("un collecteur qui réclame un instantané à chaque lot est limité", asyn
   await new Promise((r) => setTimeout(r, 100));
   s.receive("move"); await observer.flush();
   assert.ok(batches.at(-1)!.snapshot, "nouvel instantané permis après le délai minimal");
+  await observer.stop();
+});
+
+/* ---------- Veille légère / détail à la demande (étape 3, bloc B) ---------- */
+
+function setupAuto(reply: () => { detail?: boolean; snapshot?: boolean } | undefined, opts: Parameters<typeof observe>[1] = {}) {
+  const io = new FakeServer();
+  const batches: Batch[] = [];
+  const observer = observe(io, { flushIntervalMs: 60_000, countersIntervalMs: 0, ...opts, transport: (b) => { batches.push(b); return reply(); } });
+  return { io, nsp: io.of("/"), observer, batches };
+}
+
+test("veille : seuls des compteurs partent, sans détail ni instantané", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined);
+  const a = nsp.connect("A"); const b = nsp.connect("B");
+  a.join("room-1"); b.join("room-1");
+  a.receive("move", { x: 1 }); a.receive("move", { x: 2 });
+  a.to("room-1").emit("state", { x: 2 });
+  b.send("pong-me");
+  await observer.flush();
+  const batch = batches[0];
+  assert.equal(batch.mode, "watch");
+  assert.deepEqual(batch.events, []);
+  assert.equal(batch.snapshot, undefined);
+  const c = batch.counters!;
+  assert.equal(c.players, 2);
+  assert.equal(c.groups, 1, "la room personnelle n'est pas un groupe");
+  const find = (dir: string, ev: string) => c.types.find((t) => t.dir === dir && t.ev === ev);
+  assert.deepEqual([find("in", "move")?.n, find("bcast", "state")?.deliveries, find("out", "pong-me")?.deliveries], [2, 1, 1]);
+  assert.equal(observer.stats().mode, "watch");
+  await observer.stop();
+});
+
+test("le collecteur demande le détail : instantané puis chaque événement ; retour en veille ensuite", async () => {
+  let admin = false;
+  const { nsp, observer, batches } = setupAuto(() => (admin ? { detail: true } : undefined));
+  const a = nsp.connect("A");
+  a.join("room-1");
+  await observer.flush();                         // veille
+  admin = true;
+  a.receive("move"); await observer.flush();      // la réponse fait passer en détail
+  a.receive("move"); await observer.flush();      // détail : instantané + événement
+  admin = false;
+  a.receive("move"); await observer.flush();      // la réponse ramène en veille
+  a.receive("move"); await observer.flush();
+  assert.deepEqual(batches.map((b) => b.mode), ["watch", "watch", "detail", "detail", "watch"]);
+  assert.ok(batches[2].snapshot, "état complet en entrant en détail");
+  assert.deepEqual(batches[2].events.map((e) => e.k), ["in"]);
+  assert.deepEqual(batches[4].events, []);
+  await observer.stop();
+});
+
+test("collecteur en panne : retour en veille", async () => {
+  let fail = false;
+  const io = new FakeServer();
+  const observer = observe(io, { flushIntervalMs: 60_000, countersIntervalMs: 0, transport: () => { if (fail) throw new Error("down"); return { detail: true }; } });
+  io.of("/").connect("A");
+  await observer.flush();
+  assert.equal(observer.stats().mode, "detail");
+  fail = true;
+  await observer.flush();
+  assert.equal(observer.stats().mode, "watch");
+  await observer.stop();
+});
+
+test("nombre de types plafonné, noms d'événement tronqués", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined, { maxTypes: 3 });
+  const a = nsp.connect("A");
+  for (let i = 0; i < 50; i++) a.receive(`ev-${i}`);
+  a.receive("x".repeat(10_000));
+  await observer.flush();
+  const types = batches[0].counters!.types;
+  assert.equal(types.length, 4, "3 types + (autre)");
+  assert.equal(types.find((t) => t.ev === "(autre)")?.n, 48);
+  assert.ok(types.every((t) => t.ev.length <= 100));
   await observer.stop();
 });

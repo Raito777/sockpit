@@ -14,9 +14,9 @@ import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { hostname } from "node:os";
 import { estimateSize } from "./size.js";
-import type { Batch, ObsEvent, Snapshot } from "./types.js";
+import type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TypeCounter } from "./types.js";
 
-export type { Batch, ObsEvent, Snapshot } from "./types.js";
+export type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TypeCounter } from "./types.js";
 
 /* ---------- Types structurels (compatibles Socket.IO 4.x) ---------- */
 
@@ -64,8 +64,13 @@ interface ServerLike {
 
 /* ---------- Options ---------- */
 
-/** Réponse facultative du collecteur : `snapshot: true` demande un instantané au prochain lot. */
-export type TransportReply = void | { snapshot?: boolean };
+/**
+ * Réponse facultative du collecteur à chaque lot :
+ * - `snapshot: true` demande un instantané au prochain lot (délai minimal : minSnapshotIntervalMs) ;
+ * - `detail: true` : un administrateur regarde, le module envoie chaque événement.
+ *   Toute réponse sans `detail: true` (ou un échec d'envoi) ramène le module en veille.
+ */
+export type TransportReply = void | { snapshot?: boolean; detail?: boolean };
 
 export interface ObserveOptions {
   /** URL du collecteur. Défaut : $VISUALIZER_URL ou http://127.0.0.1:4700/ingest */
@@ -93,6 +98,15 @@ export interface ObserveOptions {
   size?: "estimate" | "off";
   /** Identifiant de ce serveur. Défaut : hostname:pid. */
   id?: string;
+  /**
+   * "auto" (défaut) : veille légère jusqu'à ce que le collecteur demande le détail.
+   * "detail" : chaque événement est toujours envoyé (tests, usage explicite).
+   */
+  mode?: "auto" | "detail";
+  /** Intervalle des compteurs, et des lots en veille. Défaut : 1 000 ms. */
+  countersIntervalMs?: number;
+  /** Nombre maximal de types d'événement comptés par fenêtre ; au-delà : "(autre)". Défaut : 200. */
+  maxTypes?: number;
 }
 
 export interface ObserverStats {
@@ -101,6 +115,7 @@ export interface ObserverStats {
   batchesSent: number;
   batchesFailed: number;
   buffered: number;
+  mode: AgentMode;
 }
 
 export interface Observer {
@@ -136,6 +151,9 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const minSnapshotIntervalMs = options.minSnapshotIntervalMs ?? 1_000;
   const maxBuffer = options.maxBuffer ?? 100_000;
   const measure = options.size !== "off";
+  const fixedDetail = options.mode === "detail";
+  const countersIntervalMs = options.countersIntervalMs ?? 1_000;
+  const maxTypes = options.maxTypes ?? 200;
   const agent = { id: options.id ?? `${hostname()}:${process.pid}`, host: hostname(), pid: process.pid };
 
   const http = options.transport ? undefined : httpTransport(collectorUrl, options.headers ?? {});
@@ -154,10 +172,64 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const observed = new Map<string, NamespaceLike>();
 
   let stopped = false;
+  let detail = fixedDetail;
+
+  /* ----- Compteurs (veille comme détail) ----- */
+
+  // sens → nom d'événement → compteur. Remis à zéro à chaque envoi de compteurs.
+  let byDir = { in: new Map<string, TypeCounter>(), out: new Map<string, TypeCounter>(), bcast: new Map<string, TypeCounter>() };
+  let typeCount = 0;
+  let countersFrom = Date.now();
+  // Le premier lot part tout de suite : le collecteur peut demander le détail sans attendre.
+  let lastCountersSent = -Infinity;
+
+  const count = (dir: TypeCounter["dir"], ev: string, bytes: number, deliveries: number) => {
+    const map = byDir[dir];
+    let c = map.get(ev);
+    if (!c) {
+      // Les noms d'événement viennent des clients : leur nombre est plafonné.
+      if (typeCount >= maxTypes) ev = OTHER;
+      c = map.get(ev);
+      if (!c) {
+        c = { dir, ev, n: 0, bytes: 0, deliveries: 0 };
+        map.set(ev, c);
+        typeCount++;
+      }
+    }
+    c.n++;
+    c.bytes += bytes;
+    c.deliveries += deliveries;
+  };
+
+  const takeCounters = (now: number): Counters => {
+    const types: TypeCounter[] = [];
+    for (const map of Object.values(byDir)) for (const c of map.values()) types.push(c);
+    let players = 0;
+    let groups = 0;
+    for (const nsp of observed.values()) {
+      try {
+        players += nsp.sockets.size;
+        const adapter = nsp.adapter;
+        // La room personnelle de chaque socket porte son id : elle n'est pas un groupe.
+        for (const [room, members] of adapter.rooms) if (members.size > 0 && !adapter.sids.has(room)) groups++;
+      } catch {
+        /* état illisible : compteurs partiels */
+      }
+    }
+    const counters: Counters = { from: countersFrom, to: now, players, groups, types };
+    byDir = { in: new Map(), out: new Map(), bcast: new Map() };
+    typeCount = 0;
+    countersFrom = now;
+    return counters;
+  };
 
   const push = (e: ObsEvent) => {
     if (stopped) return;
     stats.events++;
+    if (e.k === "in") count("in", e.ev, e.bytes, 0);
+    else if (e.k === "out") count("out", e.ev, e.bytes, 1);
+    else if (e.k === "bcast") count("bcast", e.ev, e.bytes, e.n);
+    if (!detail) return; // veille : seuls les compteurs partent
     if (buffer.length >= maxBuffer) {
       dropped++;
       stats.dropped++;
@@ -206,13 +278,13 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       if (options.label) queueMicrotask(() => { connected.label = safeLabel(socket); });
 
       const onIn: AnyFn = safe((event: string, ...args: unknown[]) => {
-        push({ k: "in", t: Date.now(), ns, sid: socket.id, ev: String(event), bytes: sizeOf([event, ...args]) });
+        push({ k: "in", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) });
       });
       socket.onAny(onIn);
 
       const onOut: AnyFn = safe((event: string, ...args: unknown[]) => {
         if (broadcasting > 0) return;
-        push({ k: "out", t: Date.now(), ns, sid: socket.id, ev: String(event), bytes: sizeOf([event, ...args]) });
+        push({ k: "out", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) });
       });
       socket.onAnyOutgoing?.(onOut);
 
@@ -243,7 +315,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         from: inferSender(except, nsp),
         rooms: [...rooms],
         except: [...except],
-        ev: String(data[0] ?? ""),
+        ev: evName(data[0] ?? ""),
         bytes: sizeOf(data),
         n: countRecipients(adapter, rooms, except),
       });
@@ -349,12 +421,19 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const flush = async () => {
     if (inFlight) return; // un seul envoi à la fois ; le tampon continue de se remplir
     const now = Date.now();
-    const scheduled = now - lastSnapshot >= snapshotIntervalMs;
-    const forced = !scheduled && snapshotWanted && now - lastForcedSnapshot >= minSnapshotIntervalMs;
+    const countersDue = now - lastCountersSent >= countersIntervalMs;
+    // L'instantané (liste des joueurs et de leurs groupes) ne part qu'en mode détail.
+    const scheduled = detail && now - lastSnapshot >= snapshotIntervalMs;
+    const forced = detail && !scheduled && snapshotWanted && now - lastForcedSnapshot >= minSnapshotIntervalMs;
     const needSnapshot = scheduled || forced;
-    if (buffer.length === 0 && dropped === 0 && !needSnapshot) return;
+    if (!detail && !countersDue) return; // veille : un lot par fenêtre de compteurs
+    if (buffer.length === 0 && dropped === 0 && !needSnapshot && !countersDue) return;
 
-    const batch: Batch = { v: 0, agent, seq: seq++, t: now, dropped, events: buffer };
+    const batch: Batch = { v: 0, agent, seq: seq++, t: now, mode: detail ? "detail" : "watch", dropped, events: buffer };
+    if (countersDue) {
+      batch.counters = takeCounters(now);
+      lastCountersSent = now;
+    }
     if (needSnapshot) {
       batch.snapshot = snapshot();
       lastSnapshot = now;
@@ -369,22 +448,32 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       stats.batchesSent++;
       // Collecteur redémarré ou lancé en retard : il demande l'état complet.
       if (reply && reply.snapshot) snapshotWanted = true;
+      if (!fixedDetail) setDetail(!!(reply && reply.detail));
     } catch {
       // Collecteur absent ou lent : le lot est perdu et compté dans le suivant.
       stats.batchesFailed++;
       dropped += batch.dropped + batch.events.length;
       stats.dropped += batch.events.length;
       snapshotWanted = true; // renvoyer un instantané dès que le collecteur revient
+      if (!fixedDetail) setDetail(false); // sans collecteur, personne ne regarde
     } finally {
       inFlight = false;
     }
+  };
+
+  /** Passage veille ↔ détail. En entrant en détail, le collecteur a besoin de l'état complet. */
+  const setDetail = (next: boolean) => {
+    if (next === detail) return;
+    detail = next;
+    if (next) snapshotWanted = true;
+    else buffer = []; // retour en veille : le détail non envoyé n'a plus de destinataire
   };
 
   const timer = setInterval(() => void flush(), flushIntervalMs);
   timer.unref();
 
   const observer: Observer = {
-    stats: () => ({ ...stats, buffered: buffer.length }),
+    stats: () => ({ ...stats, buffered: buffer.length, mode: detail ? "detail" : "watch" }),
     flush,
     async stop() {
       active.delete(server);
@@ -449,6 +538,16 @@ function httpTransport(url: string, headers: Record<string, string>) {
 }
 
 /* ---------- Utilitaires ---------- */
+
+/** Libellé regroupant les types d'événement au-delà du plafond. */
+const OTHER = "(autre)";
+/** Longueur maximale d'un nom d'événement (il vient du client). */
+const MAX_EV_LENGTH = 100;
+
+function evName(event: unknown): string {
+  const s = String(event);
+  return s.length > MAX_EV_LENGTH ? s.slice(0, MAX_EV_LENGTH) : s;
+}
 
 /** socket.to(room).emit exclut l'émetteur : une exclusion d'un seul socket connecté le désigne. */
 function inferSender(except: Set<string>, nsp: NamespaceLike): string {

@@ -10,6 +10,7 @@
  *   VISUALIZER_NAMESPACES  "*" (défaut : tous) ou liste séparée par des virgules, ex. /,/admin
  *   VISUALIZER_TOKEN       jeton envoyé au collecteur (en-tête Authorization: Bearer …)
  *   VISUALIZER_ID          identifiant de ce serveur (défaut : nom de la machine:pid)
+ *   VISUALIZER_MODE        "auto" (défaut : veille jusqu'à ce que le collecteur demande le détail) ou "detail"
  *   VISUALIZER_QUIET=1     pas de message au démarrage
  *
  * Fonctionne que le jeu utilise import ou require : dans les deux cas, Socket.IO est chargé par
@@ -30,6 +31,7 @@ function install(collectorUrl: string) {
     ...(env.VISUALIZER_TOKEN ? { headers: { authorization: `Bearer ${env.VISUALIZER_TOKEN}` } } : {}),
     ...(env.VISUALIZER_ID ? { id: env.VISUALIZER_ID } : {}),
     ...(env.VISUALIZER_LABEL ? { label: pathReader(env.VISUALIZER_LABEL) } : {}),
+    ...(env.VISUALIZER_MODE === "detail" ? { mode: "detail" as const } : {}),
   };
 
   const loader = Module as unknown as { _load: (...args: unknown[]) => unknown };

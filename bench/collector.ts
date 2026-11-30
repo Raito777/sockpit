@@ -4,13 +4,20 @@
  *
  *   npm run bench:collector          (port 4700, ou PORT=…)
  *   GET http://127.0.0.1:4700/stats  → état courant en JSON
+ *
+ * Simule un administrateur qui regarde la page : tant qu'il est « connecté », le collecteur
+ * répond `{"detail":true}` et le module envoie chaque événement ; sinon le module reste en veille
+ * (compteurs seulement).
+ *   ADMIN=0 npm run bench:collector  démarrer sans administrateur (défaut : ADMIN=1)
+ *   POST http://127.0.0.1:4700/admin?on=1 (ou on=0) pendant la mesure
  */
 
 import { createServer } from "node:http";
-import type { Batch, ObsEvent } from "../src/agent/types.js";
+import type { Batch, Counters, ObsEvent } from "../src/agent/types.js";
 
 const PORT = Number(process.env.PORT ?? 4700);
 const REPORT_MS = 5_000;
+let admin = process.env.ADMIN !== "0";
 
 const REQUIRED: Record<ObsEvent["k"], string[]> = {
   connect: ["sid"],
@@ -44,6 +51,9 @@ function newWindow() {
     deliveries: 0,
     dropped: 0,
     maxLagMs: 0,
+    modes: {} as Record<string, number>,
+    counted: 0,
+    lastCounters: undefined as Counters | undefined,
   };
 }
 
@@ -79,6 +89,11 @@ function ingest(batch: Batch, rawBytes: number): boolean {
   win.dropped += batch.dropped;
   totals.dropped += batch.dropped;
   win.maxLagMs = Math.max(win.maxLagMs, now - batch.t);
+  win.modes[batch.mode] = (win.modes[batch.mode] ?? 0) + 1;
+  if (batch.counters) {
+    win.lastCounters = batch.counters;
+    for (const c of batch.counters.types) win.counted += c.n;
+  }
 
   const prev = lastSeq.get(batch.agent.id);
   if (prev !== undefined && batch.seq !== prev + 1) seqGaps++;
@@ -123,11 +138,17 @@ function roomCount() {
 function report() {
   const secs = (Date.now() - win.start) / 1000;
   const rate = (n: number) => Math.round(n / secs);
+  const modes = Object.entries(win.modes).map(([m, n]) => `${m}=${n}`).join(" ");
+  const c = win.lastCounters;
+  const watch = c
+    ? ` | compteurs: joueurs=${c.players} groupes=${c.groups} types=${c.types.length} messages=${rate(win.counted)}/s`
+    : "";
   const kinds = Object.entries(win.byKind)
     .map(([k, n]) => `${k}=${rate(n)}/s`)
     .join("  ");
   console.log(
-    `[collecteur] joueurs=${players.size} rooms=${roomCount()} | ${kinds || "aucun événement"}` +
+    `[collecteur] admin=${admin ? "oui" : "non"} lots(${modes || "aucun"})${watch}\n` +
+      `[collecteur] joueurs=${players.size} rooms=${roomCount()} | ${kinds || "aucun événement"}` +
       ` | livraisons=${rate(win.deliveries)}/s | lots=${rate(win.batches)}/s` +
       ` | réseau module→collecteur=${(win.bytesIn / secs / 1024).toFixed(0)} Ko/s` +
       ` | taille messages=${(win.payloadBytes / secs / 1024).toFixed(0)} Ko/s` +
@@ -144,8 +165,9 @@ const server = createServer((req, res) => {
       const raw = Buffer.concat(chunks);
       try {
         const wantSnapshot = ingest(JSON.parse(raw.toString("utf8")) as Batch, raw.length);
-        if (wantSnapshot) {
-          res.writeHead(200, { "content-type": "application/json" }).end('{"snapshot":true}');
+        const reply = { ...(wantSnapshot ? { snapshot: true } : {}), ...(admin ? { detail: true } : {}) };
+        if (Object.keys(reply).length) {
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(reply));
         } else {
           res.writeHead(204).end();
         }
@@ -153,6 +175,12 @@ const server = createServer((req, res) => {
         res.writeHead(400).end();
       }
     });
+    return;
+  }
+  if (req.method === "POST" && req.url?.startsWith("/admin")) {
+    admin = new URL(req.url, "http://x").searchParams.get("on") !== "0";
+    console.log(`[collecteur] administrateur ${admin ? "connecté : détail demandé" : "parti : veille"}`);
+    res.writeHead(204).end();
     return;
   }
   if (req.method === "GET" && req.url === "/stats") {

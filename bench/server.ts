@@ -32,6 +32,8 @@ const observer = OBSERVE
       collectorUrl: process.env.VISUALIZER_URL ?? "http://127.0.0.1:4700/ingest",
       label: (s) => s.data?.name,
       size: SIZE,
+      // MODE=detail : détail toujours envoyé ; sinon veille jusqu'à ce que le collecteur le demande.
+      mode: process.env.MODE === "detail" ? "detail" : "auto",
       ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
     })
   : undefined;
@@ -95,7 +97,7 @@ setInterval(() => {
       ` | CPU=${cpuPct.toFixed(1)} % | boucle occupée=${(elu.utilization * 100).toFixed(1)} %` +
       ` | boucle p50=${ms(loop.percentile(50))} ms p99=${ms(loop.percentile(99))} ms max=${ms(loop.max)} ms` +
       ` | mémoire=${(process.memoryUsage().rss / 1048576).toFixed(0)} Mo` +
-      (s ? ` | module: événements=${s.events} perdus=${s.dropped} lots ok=${s.batchesSent} échecs=${s.batchesFailed} tampon=${s.buffered}` : ""),
+      (s ? ` | module ${s.mode}: événements=${s.events} perdus=${s.dropped} lots ok=${s.batchesSent} échecs=${s.batchesFailed} tampon=${s.buffered}` : ""),
   );
   loop.reset();
 }, 5_000);

@@ -118,7 +118,7 @@ async function runGame(file: string, env: Record<string, string>) {
 
 for (const file of ["game.mjs", "game.cjs"]) {
   test(`branchement sans code, jeu en ${file.endsWith(".mjs") ? "import" : "require"}`, async () => {
-    const { code, stdout, stderr, events } = await runGame(file, { VISUALIZER_LABEL: "data.name" });
+    const { code, stdout, stderr, events } = await runGame(file, { VISUALIZER_LABEL: "data.name", VISUALIZER_MODE: "detail" });
     assert.equal(code, 0, stderr);
     assert.match(stdout, /\[visualiseur\] observation active/);
     const connect = events.find((e) => e.k === "connect");
