@@ -1,0 +1,103 @@
+<script setup lang="ts">
+/**
+ * Page de Sockpit (étape 4, fausses données) : la frise pilote la console et le détail.
+ * Direct : le curseur suit la fin ; un clic sur la frise ou sur un message met en pause.
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import TimelineChart from "./components/TimelineChart.vue";
+import EventConsole from "./components/EventConsole.vue";
+import EventDetail from "./components/EventDetail.vue";
+import NetworkMap from "./components/NetworkMap.vue";
+import { useSockpit } from "./composables/useSockpit.js";
+import { LARGE, SMALL } from "./data/generator.js";
+import { KINDS, KIND_LABELS, clock } from "./data/describe.js";
+
+const s = useSockpit();
+const which = ref<"small" | "large">("small");
+const start = () => s.startFake(which.value === "small" ? SMALL : LARGE);
+onMounted(start);
+onBeforeUnmount(s.stopFake);
+
+const series = computed(() => (void s.version.value, s.recording.value.series()));
+const counters = computed(() => (void s.version.value, s.recording.value.lastCounters));
+const perSecond = computed(() => {
+  const c = counters.value;
+  if (!c) return 0;
+  return Math.round(c.types.reduce((n, t) => n + t.n, 0) / Math.max(1, (c.to - c.from) / 1000));
+});
+
+function toggleKind(k: (typeof KINDS)[number]) {
+  if (s.filter.kinds.has(k)) s.filter.kinds.delete(k);
+  else s.filter.kinds.add(k);
+}
+</script>
+
+<template>
+  <div class="page">
+    <header>
+      <h1>Sockpit</h1>
+      <span class="tag">fausses données</span>
+      <label>Scénario
+        <select v-model="which" @change="start">
+          <option value="small">20 joueurs, 4 groupes</option>
+          <option value="large">1 000 joueurs, 100 groupes</option>
+        </select>
+      </label>
+      <button v-if="s.live.value" @click="s.pause">⏸ Pause</button>
+      <button v-else class="live" @click="s.goLive">● Revenir au direct</button>
+      <button @click="s.triggerFake()">Déclencher un enregistrement</button>
+      <span class="stats" v-if="counters">
+        {{ counters.players }} joueurs · {{ counters.groups }} groupes · {{ perSecond }} messages/s
+        <template v-if="counters.load"> · module {{ counters.load.cpu }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
+      </span>
+      <span class="where">{{ s.live.value ? "direct" : `pause à ${clock(s.cursor.value ?? 0)}` }}</span>
+    </header>
+
+    <TimelineChart :data="series" :cursor="s.cursor.value" :live="s.live.value" @seek="s.seek" />
+
+    <div class="filters">
+      <span class="kinds">
+        <label v-for="k in KINDS" :key="k">
+          <input type="checkbox" :checked="s.filter.kinds.has(k)" @change="toggleKind(k)" /> {{ KIND_LABELS[k] }}
+        </label>
+      </span>
+      <input v-model="s.filter.client" placeholder="client (id ou nom)" aria-label="Filtrer par client" />
+      <input v-model="s.filter.group" placeholder="groupe" aria-label="Filtrer par groupe" />
+      <input v-model="s.filter.name" placeholder="nom d'événement" aria-label="Filtrer par nom" />
+      <span class="count">{{ s.filtered.value.length }} messages</span>
+    </div>
+
+    <main>
+      <EventConsole
+        :events="s.filtered.value"
+        :version="s.version.value"
+        :active-index="s.cursorIndex.value"
+        :selected="s.selected.value"
+        :live="s.live.value"
+        @select="s.select"
+      />
+      <div class="side">
+        <NetworkMap :recording="s.recording.value" :version="s.version.value" :cursor="s.cursor.value" @select-client="(sid) => (s.filter.client = sid)" />
+        <EventDetail :event="s.selected.value" :recording="s.recording.value" :version="s.version.value" @select="s.select" />
+      </div>
+    </main>
+  </div>
+</template>
+
+<style scoped>
+.page { display: flex; flex-direction: column; height: 100%; padding: 10px 16px; box-sizing: border-box; gap: 8px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+h1 { font-size: 18px; margin: 0; }
+.tag { font-size: 12px; padding: 2px 6px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+.stats, .where { font-size: 13px; color: var(--muted); }
+.where { margin-left: auto; }
+button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); border-radius: 4px; cursor: pointer; }
+button.live { color: #2f9e44; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+.filters input:not([type]) , .filters input[placeholder] { padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); width: 11em; }
+.kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.count { color: var(--muted); }
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 8px; }
+.side { display: grid; grid-template-rows: 300px minmax(0, 1fr); gap: 8px; min-height: 0; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } }
+</style>

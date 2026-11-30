@@ -1,0 +1,99 @@
+<script setup lang="ts">
+/**
+ * Frise (uPlot) : volume par seconde. Un clic place le curseur, qui pilote la console et le détail.
+ */
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import uPlot from "uplot";
+import "uplot/dist/uPlot.min.css";
+
+const props = defineProps<{
+  /** [secondes, entrants, envois directs, diffusions, livraisons] */
+  data: [number[], number[], number[], number[], number[]];
+  /** curseur (ms) ; null = direct */
+  cursor: number | null;
+  live: boolean;
+}>();
+const emit = defineEmits<{ seek: [t: number] }>();
+
+const box = ref<HTMLDivElement>();
+let plot: uPlot | undefined;
+let resize: ResizeObserver | undefined;
+
+/** Trait vertical du curseur (en direct : la dernière seconde). */
+const cursorLine: uPlot.Plugin = {
+  hooks: {
+    draw: [
+      (u) => {
+        const xs = u.data[0];
+        if (!xs.length) return;
+        const t = props.cursor === null ? xs[xs.length - 1] : props.cursor / 1000;
+        const x = u.valToPos(t, "x", true);
+        const ctx = u.ctx;
+        ctx.save();
+        ctx.strokeStyle = props.live ? "#2f9e44" : "#e8590c";
+        ctx.lineWidth = 2 * devicePixelRatio;
+        ctx.beginPath();
+        ctx.moveTo(x, u.bbox.top);
+        ctx.lineTo(x, u.bbox.top + u.bbox.height);
+        ctx.stroke();
+        ctx.restore();
+      },
+    ],
+  },
+};
+
+/** Heure lisible (hh:mm:ss) d'une seconde depuis l'époque. */
+function hms(s: number): string {
+  const d = new Date(s * 1000);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+
+function options(width: number): uPlot.Options {
+  return {
+    width,
+    height: 170,
+    plugins: [cursorLine],
+    cursor: { drag: { x: false, y: false } },
+    scales: { x: { time: true }, y: { range: (_u, _min, max) => [0, Math.max(1, max * 1.1)] } },
+    axes: [
+      { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, values: (_u, splits) => splits.map(hms) },
+      { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, size: 50 },
+      { scale: "d", side: 1, stroke: "currentColor", grid: { show: false }, size: 60 },
+    ],
+    series: [
+      { label: "heure", value: (_u, v) => (v == null ? "--" : hms(v)) },
+      { label: "reçus/s", stroke: "#1c7ed6", width: 1.5 },
+      { label: "envoyés/s", stroke: "#ae3ec9", width: 1.5 },
+      { label: "diffusés/s", stroke: "#f08c00", width: 1.5 },
+      { label: "livraisons/s", stroke: "#868e96", width: 1, dash: [4, 4], scale: "d" },
+    ],
+  };
+}
+
+onMounted(() => {
+  const el = box.value!;
+  plot = new uPlot(options(el.clientWidth || 600), props.data, el);
+  plot.over.addEventListener("click", () => {
+    if (!plot || plot.cursor.left === undefined || plot.cursor.left < 0) return;
+    emit("seek", Math.round(plot.posToVal(plot.cursor.left, "x") * 1000));
+  });
+  resize = new ResizeObserver(() => plot?.setSize({ width: el.clientWidth, height: 170 }));
+  resize.observe(el);
+});
+
+watch(() => props.data, (d) => plot?.setData(d));
+watch(() => [props.cursor, props.live], () => plot?.redraw(false));
+
+onBeforeUnmount(() => {
+  resize?.disconnect();
+  plot?.destroy();
+});
+</script>
+
+<template>
+  <div ref="box" class="timeline" aria-label="Frise : volume de messages par seconde" />
+</template>
+
+<style scoped>
+.timeline { width: 100%; min-height: 200px; }
+</style>
