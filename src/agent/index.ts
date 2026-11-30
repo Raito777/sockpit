@@ -82,6 +82,11 @@ export interface ObserveOptions {
   flushIntervalMs?: number;
   /** Intervalle des instantanés joueurs/rooms. Défaut : 10 000 ms. */
   snapshotIntervalMs?: number;
+  /**
+   * Délai minimal entre deux instantanés réclamés par le collecteur (ou après une panne).
+   * Un collecteur défaillant ou malveillant ne peut pas en forcer un à chaque lot. Défaut : 1 000 ms.
+   */
+  minSnapshotIntervalMs?: number;
   /** Taille maximale du tampon ; au-delà, les événements sont perdus et comptés. Défaut : 100 000. */
   maxBuffer?: number;
   /** "estimate" (défaut) ou "off" pour ne pas calculer la taille. */
@@ -128,6 +133,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     options.collectorUrl ?? process.env.VISUALIZER_URL ?? "http://127.0.0.1:4700/ingest";
   const flushIntervalMs = options.flushIntervalMs ?? 100;
   const snapshotIntervalMs = options.snapshotIntervalMs ?? 10_000;
+  const minSnapshotIntervalMs = options.minSnapshotIntervalMs ?? 1_000;
   const maxBuffer = options.maxBuffer ?? 100_000;
   const measure = options.size !== "off";
   const agent = { id: options.id ?? `${hostname()}:${process.pid}`, host: hostname(), pid: process.pid };
@@ -140,6 +146,9 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   let seq = 0;
   let inFlight = false;
   let lastSnapshot = 0;
+  // Instantané réclamé (collecteur ou panne) et date du dernier instantané réclamé envoyé.
+  let snapshotWanted = false;
+  let lastForcedSnapshot = -Infinity;
   const stats = { events: 0, dropped: 0, batchesSent: 0, batchesFailed: 0 };
   const cleanups: (() => void)[] = [];
   const observed = new Map<string, NamespaceLike>();
@@ -156,6 +165,16 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
     buffer.push(e);
   };
+
+  /** Enveloppe un écouteur posé sur le jeu : une erreur du module ne remonte jamais au jeu. */
+  const safe = <F extends AnyFn>(fn: F): F =>
+    ((...args: any[]) => {
+      try {
+        fn(...args);
+      } catch {
+        /* le module ne doit jamais casser le jeu */
+      }
+    }) as F;
 
   const sizeOf = (data: readonly unknown[]) => (measure ? estimateSize(data) : 0);
 
@@ -186,20 +205,20 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       // (socket.data.name…) n'est connu qu'après eux. On le lit juste après.
       if (options.label) queueMicrotask(() => { connected.label = safeLabel(socket); });
 
-      const onIn: AnyFn = (event: string, ...args: unknown[]) => {
+      const onIn: AnyFn = safe((event: string, ...args: unknown[]) => {
         push({ k: "in", t: Date.now(), ns, sid: socket.id, ev: String(event), bytes: sizeOf([event, ...args]) });
-      };
+      });
       socket.onAny(onIn);
 
-      const onOut: AnyFn = (event: string, ...args: unknown[]) => {
+      const onOut: AnyFn = safe((event: string, ...args: unknown[]) => {
         if (broadcasting > 0) return;
         push({ k: "out", t: Date.now(), ns, sid: socket.id, ev: String(event), bytes: sizeOf([event, ...args]) });
-      };
+      });
       socket.onAnyOutgoing?.(onOut);
 
-      socket.on("disconnect", (reason: unknown) => {
+      socket.on("disconnect", safe((reason: unknown) => {
         push({ k: "disconnect", t: Date.now(), ns, sid: socket.id, reason: String(reason) });
-      });
+      }));
 
       cleanups.push(() => {
         socket.offAny?.(onIn);
@@ -207,7 +226,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       });
     };
 
-    const onConnection: AnyFn = (socket: SocketLike) => attachSocket(socket);
+    const onConnection: AnyFn = safe((socket: SocketLike) => attachSocket(socket));
     nsp.on("connection", onConnection);
     cleanups.push(() => nsp.off?.("connection", onConnection));
     for (const socket of nsp.sockets.values()) attachSocket(socket);
@@ -235,12 +254,12 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       const undo: (() => void)[] = [];
 
       // Entrées et sorties de room (la room personnelle de chaque socket est ignorée).
-      const onJoin: AnyFn = (room: string, sid: string) => {
+      const onJoin: AnyFn = safe((room: string, sid: string) => {
         if (room !== sid) push({ k: "join", t: Date.now(), ns, sid, room: String(room) });
-      };
-      const onLeave: AnyFn = (room: string, sid: string) => {
+      });
+      const onLeave: AnyFn = safe((room: string, sid: string) => {
         if (room !== sid) push({ k: "leave", t: Date.now(), ns, sid, room: String(room) });
-      };
+      });
       adapter.on("join-room", onJoin);
       adapter.on("leave-room", onLeave);
       undo.push(() => {
@@ -330,13 +349,17 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const flush = async () => {
     if (inFlight) return; // un seul envoi à la fois ; le tampon continue de se remplir
     const now = Date.now();
-    const needSnapshot = now - lastSnapshot >= snapshotIntervalMs;
+    const scheduled = now - lastSnapshot >= snapshotIntervalMs;
+    const forced = !scheduled && snapshotWanted && now - lastForcedSnapshot >= minSnapshotIntervalMs;
+    const needSnapshot = scheduled || forced;
     if (buffer.length === 0 && dropped === 0 && !needSnapshot) return;
 
     const batch: Batch = { v: 0, agent, seq: seq++, t: now, dropped, events: buffer };
     if (needSnapshot) {
       batch.snapshot = snapshot();
       lastSnapshot = now;
+      snapshotWanted = false;
+      if (forced) lastForcedSnapshot = now;
     }
     buffer = [];
     dropped = 0;
@@ -345,13 +368,13 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       const reply = await send(batch);
       stats.batchesSent++;
       // Collecteur redémarré ou lancé en retard : il demande l'état complet.
-      if (reply && reply.snapshot) lastSnapshot = 0;
+      if (reply && reply.snapshot) snapshotWanted = true;
     } catch {
       // Collecteur absent ou lent : le lot est perdu et compté dans le suivant.
       stats.batchesFailed++;
       dropped += batch.dropped + batch.events.length;
       stats.dropped += batch.events.length;
-      lastSnapshot = 0; // renvoyer un instantané dès que le collecteur revient
+      snapshotWanted = true; // renvoyer un instantané dès que le collecteur revient
     } finally {
       inFlight = false;
     }

@@ -309,3 +309,54 @@ test("observe() appelé deux fois sur le même serveur : un seul observateur", a
   await first.stop();
   assert.notEqual(observe(io, { transport: () => {} }), first, "après stop(), un nouveau branchement est possible");
 });
+
+/* ---------- Durcissement (étape 3, bloc A) ---------- */
+
+test("taille : coût borné sur des données hostiles, jamais d'erreur", async () => {
+  const { estimateSize } = await import("../src/agent/size.js");
+  const huge: Record<string, number> = {};
+  for (let i = 0; i < 500_000; i++) huge[`k${i}`] = i;
+  const bigArray = new Array(5_000_000).fill(1);
+  const cyclic: any = { a: 1 };
+  cyclic.self = cyclic;
+  const throwing = { get boom() { throw new Error("getter"); } };
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+
+  // Le budget de 2 000 nœuds s'applique au total, pas à chaque argument.
+  const t0 = performance.now();
+  for (const v of [huge, bigArray, cyclic, throwing, revoked.proxy]) {
+    const n = estimateSize(["ev", v]);
+    assert.ok(Number.isFinite(n) && n > 0);
+  }
+  const ms = performance.now() - t0;
+  assert.ok(ms < 200, `estimation trop lente : ${ms.toFixed(0)} ms`);
+});
+
+test("un écouteur du module qui échoue ne remonte rien au jeu", async () => {
+  const { nsp, observer } = setup();
+  const a = nsp.connect("A");
+  const hostile = { get x() { throw new Error("getter du jeu"); } };
+  assert.doesNotThrow(() => a.receive("move", hostile));
+  assert.doesNotThrow(() => a.send("state", hostile));
+  await observer.stop();
+});
+
+test("un collecteur qui réclame un instantané à chaque lot est limité", async () => {
+  const batches: Batch[] = [];
+  const io = new FakeServer();
+  const observer = observe(io, {
+    flushIntervalMs: 60_000,
+    snapshotIntervalMs: 60_000,
+    minSnapshotIntervalMs: 80,
+    transport: (b) => { batches.push(b); return { snapshot: true }; },
+  });
+  const s = io.of("/").connect("A");
+  for (let i = 0; i < 10; i++) { s.receive("move"); await observer.flush(); }
+  // instantané initial, puis un seul instantané réclamé dans la fenêtre de 80 ms
+  assert.equal(batches.filter((b) => b.snapshot).length, 2);
+  await new Promise((r) => setTimeout(r, 100));
+  s.receive("move"); await observer.flush();
+  assert.ok(batches.at(-1)!.snapshot, "nouvel instantané permis après le délai minimal");
+  await observer.stop();
+});
