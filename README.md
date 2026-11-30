@@ -24,7 +24,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install
-npm test            # 40 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
+npm test            # 43 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
 npm run build       # compile le module en JavaScript dans dist/
 ```
 
@@ -42,7 +42,9 @@ Pour tester le branchement sans code, remplacez le terminal 2 par `npm run bench
 
 Options du serveur : `-- --no-observe` (sans le module), `-- --no-size` (sans estimation de taille), `-- --no-collector` (lots préparés mais pas envoyés).
 
-Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `SOCKPIT_URL` pour le serveur, et pour mesurer une fonction : `MODE=detail` (détail sans attendre le collecteur), `RECENT=0` (sans tampon de 30 s), `CAUSE=0` (sans lien cause → effet), `GROUPS=clear` (noms de rooms en clair), `WIRE=0` (sans surveillance de l'écriture sur le réseau).
+Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `SOCKPIT_URL` pour le serveur, et pour mesurer une fonction : `MODE=detail` (détail sans attendre le collecteur), `RECENT=0` (sans tampon de 30 s), `CAUSE=0` (sans lien cause → effet), `GROUPS=clear` (noms de rooms en clair), `WIRE=0` (sans surveillance de l'écriture sur le réseau), `BUDGET=0` (sans plafond de coût), `MAX_CPU=0.01` (plafond à 1 %, pour le voir agir).
+
+Essai sur le vrai jeu : `docs/essai-jeu.md`.
 
 Le mini-collecteur simule un administrateur : `ADMIN=0 npm run bench:collector` démarre sans (le module reste en veille) ; pendant la mesure, `POST /admin?on=1` ou `on=0` le fait arriver ou partir, et `POST /trigger?reason=…` déclenche un enregistrement.
 
@@ -54,10 +56,10 @@ Sous Linux (ou dans le VM de Claude, où `tsx` ne fonctionne pas), `bash bench/r
 | --- | --- | --- |
 | Les 7 types d'événements arrivent-ils ? | Ctrl+C sur le collecteur : un exemple de chaque type | `connect`, `join`, `in`, `out`, `bcast`, `leave`, `disconnect` (et `trigger` après un déclenchement) |
 | La carte est-elle juste ? | `joueurs=` et `groupes=` du collecteur | 1 000 joueurs, 100 groupes |
-| Le lien cause → effet est-il juste ? | Ctrl+C sur le collecteur : part des envois qui portent leur cause | `state`, `chat`, `pong-me`, `switched` : 100 % ; `tick` : 0 % |
+| Le lien cause → effet est-il juste ? | Ctrl+C sur le collecteur : part des envois qui portent leur cause | `state`, `chat`, `pong-me`, `switched` : 100 % ; `tick` : 0 % (avec `MAX_CPU=1`, sinon le plafond peut couper la cause) |
 | Les diffusions sont-elles attribuées ? | exemple `bcast` | `state` avec `from` = un joueur ; `tick` et `chat` avec `from: "server"` |
 | Les livraisons d'une diffusion sont-elles bien comptées une seule fois ? | `out=` du collecteur | environ 50 `out`/s (les `pong-me` et `switched`), pas des milliers |
-| Combien coûte le module ? | `npm run bench:profile` (voir plus bas) | environ 1 % d'un cœur au pic |
+| Combien coûte le module ? | `npm run bench:profile` (voir plus bas), et `coût module estimé=` du collecteur | 2 à 4 % d'un cœur en détail selon la machine ; au-delà de 3 %, le module coupe le lien cause → effet puis l'écriture sur le réseau (`coupé=…`) |
 | Le module perd-il des événements ? | `perdus=` | 0 au régime de 1 000 bots |
 
 Pour tester un collecteur en panne : arrêtez-le pendant que le serveur tourne. Le jeu doit continuer sans erreur, `échecs=` monte, puis `perdus=` indique combien d'événements ont été perdus au retour du collecteur.
