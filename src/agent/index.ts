@@ -603,7 +603,9 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       try {
         return fn(...args);
       } finally {
-        sampledMs += performance.now() - t0;
+        // Un appel mesuré compte pour SAMPLE_EVERY : une pause du ramasse-miettes tombée dedans
+        // serait multipliée d'autant. Un écouteur du module prend quelques microsecondes : on borne.
+        sampledMs += Math.min(performance.now() - t0, MAX_SAMPLE_MS);
         sampledCalls++;
       }
     }) as F;
@@ -1119,6 +1121,8 @@ const MAX_EV_LENGTH = 100;
 const SHED_ORDER: readonly Shed[] = ["cause", "wire"];
 /** Un appel d'écouteur mesuré sur SAMPLE_EVERY (puissance de 2). */
 const SAMPLE_EVERY = 32;
+/** Durée maximale retenue pour un appel mesuré (ms). */
+const MAX_SAMPLE_MS = 0.2;
 /** Attente maximale avant de rétablir une fonction coupée. */
 const MAX_HOLD_MS = 10 * 60_000;
 
