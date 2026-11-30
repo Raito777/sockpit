@@ -95,7 +95,7 @@ class FakeServer extends EventEmitter {
 function setup(opts: Parameters<typeof observe>[1] = {}) {
   const io = new FakeServer();
   const batches: Batch[] = [];
-  const observer = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, ...opts });
+  const observer = observe(io, { mode: "detail", groupNames: "clear", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, ...opts });
   const events = () => batches.flatMap((b) => b.events);
   return { io, nsp: io.of("/"), observer, batches, events };
 }
@@ -121,9 +121,9 @@ test("capte connexions, rooms, messages entrants, envois directs et diffusions",
 
   assert.deepEqual(got.filter((e) => e.k === "connect").map((e: any) => e.sid), ["A", "B", "C"]);
   assert.deepEqual(got.filter((e) => e.k === "join"), [
-    { k: "join", ns: "/", sid: "A", room: "room-1" },
-    { k: "join", ns: "/", sid: "B", room: "room-1" },
-    { k: "join", ns: "/", sid: "C", room: "room-2" },
+    { k: "join", ns: "/", sid: "A", group: "room-1" },
+    { k: "join", ns: "/", sid: "B", group: "room-1" },
+    { k: "join", ns: "/", sid: "C", group: "room-2" },
   ], "la room personnelle n'est pas signalée");
 
   const inbound = got.find((e) => e.k === "in") as any;
@@ -133,14 +133,14 @@ test("capte connexions, rooms, messages entrants, envois directs et diffusions",
 
   const bcasts = got.filter((e) => e.k === "bcast") as any[];
   assert.equal(bcasts.length, 2);
-  assert.deepEqual([bcasts[0].from, bcasts[0].ev, bcasts[0].rooms, bcasts[0].n], ["A", "state", ["room-1"], 1]);
-  assert.deepEqual([bcasts[1].from, bcasts[1].ev, bcasts[1].rooms, bcasts[1].n], ["server", "tick", ["room-1"], 2]);
+  assert.deepEqual([bcasts[0].from, bcasts[0].ev, bcasts[0].groups, bcasts[0].n], ["A", "state", ["room-1"], 1]);
+  assert.deepEqual([bcasts[1].from, bcasts[1].ev, bcasts[1].groups, bcasts[1].n], ["server", "tick", ["room-1"], 2]);
 
   const outs = got.filter((e) => e.k === "out") as any[];
   assert.equal(outs.length, 1, "les livraisons d'une diffusion ne sont pas comptées comme des envois directs");
   assert.deepEqual([outs[0].sid, outs[0].ev], ["C", "pong-me"]);
 
-  assert.ok(got.some((e) => e.k === "leave" && (e as any).sid === "B" && (e as any).room === "room-1"));
+  assert.ok(got.some((e) => e.k === "leave" && (e as any).sid === "B" && (e as any).group === "room-1"));
   assert.ok(got.some((e) => e.k === "disconnect" && (e as any).sid === "C"));
 });
 
@@ -151,14 +151,14 @@ test("le premier lot porte un instantané des joueurs et de leurs rooms", async 
   a.join("room-1");
   await observer.flush();
   const snap = batches[0].snapshot!;
-  assert.deepEqual(snap.namespaces["/"].sockets, [{ sid: "A", label: "Alice", rooms: ["room-1"] }]);
+  assert.deepEqual(snap.namespaces["/"].sockets, [{ sid: "A", label: "Alice", groups: ["room-1"] }]);
 });
 
 test("observe aussi les joueurs déjà connectés au branchement", async () => {
   const io = new FakeServer();
   io.of("/").connect("early");
   const batches: Batch[] = [];
-  const observer = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
+  const observer = observe(io, { mode: "detail", groupNames: "clear", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
   io.of("/").sockets.get("early")!.receive("hello");
   await observer.flush();
   const evs = batches.flatMap((b) => b.events);
@@ -170,7 +170,7 @@ test("collecteur en panne : le jeu continue et les pertes sont comptées dans le
   let fail = true;
   const batches: Batch[] = [];
   const io = new FakeServer();
-  const observer = observe(io, { mode: "detail",
+  const observer = observe(io, { mode: "detail", groupNames: "clear",
     flushIntervalMs: 60_000,
     transport: (b) => { if (fail) throw new Error("down"); batches.push(b); },
   });
@@ -218,7 +218,7 @@ test("une erreur dans label() ne casse pas le jeu", async () => {
 test("le nom du joueur est lu après le gestionnaire de connexion du jeu", async () => {
   const io = new FakeServer();
   const batches: Batch[] = [];
-  const observer = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, label: (s) => s.data?.name });
+  const observer = observe(io, { mode: "detail", groupNames: "clear", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000, label: (s) => s.data?.name });
   // Le jeu enregistre son gestionnaire après le module, comme dans un vrai serveur.
   io.of("/").on("connection", (s: FakeSocket) => { s.data.name = "Alice"; });
   io.of("/").connect("A");
@@ -231,7 +231,7 @@ test("le collecteur peut demander un instantané au lot suivant", async () => {
   const batches: Batch[] = [];
   let ask = false;
   const io = new FakeServer();
-  const observer = observe(io, { mode: "detail",
+  const observer = observe(io, { mode: "detail", groupNames: "clear",
     flushIntervalMs: 60_000,
     snapshotIntervalMs: 60_000,
     transport: (b) => { batches.push(b); return ask ? { snapshot: true } : undefined; },
@@ -264,7 +264,7 @@ test("envoi HTTP : lots reçus, demande d'instantané, collecteur absent", async
   const port = (server.address() as { port: number }).port;
 
   const io = new FakeServer();
-  const observer = observe(io, { mode: "detail", collectorUrl: `http://127.0.0.1:${port}/ingest`, flushIntervalMs: 60_000, snapshotIntervalMs: 60_000 });
+  const observer = observe(io, { mode: "detail", groupNames: "clear", collectorUrl: `http://127.0.0.1:${port}/ingest`, flushIntervalMs: 60_000, snapshotIntervalMs: 60_000 });
   const s = io.of("/").connect("A");
   await observer.flush();                      // instantané initial ; le collecteur en redemande un
   s.receive("move"); await observer.flush();   // instantané renvoyé
@@ -290,7 +290,7 @@ test("un adaptateur remplacé après le branchement (Redis…) est suivi", async
   a.to("room-1").emit("state", {});
   await observer.flush();
   const got = events();
-  assert.ok(got.some((e) => e.k === "join" && e.room === "room-1"), "entrées en room vues sur le nouvel adaptateur");
+  assert.ok(got.some((e) => e.k === "join" && e.group === "room-1"), "entrées en room vues sur le nouvel adaptateur");
   const bcast = got.find((e) => e.k === "bcast");
   assert.ok(bcast && bcast.k === "bcast" && bcast.n === 1 && bcast.from === "A");
   assert.equal(got.filter((e) => e.k === "out").length, 0);
@@ -301,14 +301,14 @@ test("un adaptateur remplacé après le branchement (Redis…) est suivi", async
 test("observe() appelé deux fois sur le même serveur : un seul observateur", async () => {
   const io = new FakeServer();
   const batches: Batch[] = [];
-  const first = observe(io, { mode: "detail", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
-  const second = observe(io, { mode: "detail", transport: () => { throw new Error("ne doit pas servir"); } });
+  const first = observe(io, { mode: "detail", groupNames: "clear", transport: (b) => { batches.push(b); }, flushIntervalMs: 60_000 });
+  const second = observe(io, { mode: "detail", groupNames: "clear", transport: () => { throw new Error("ne doit pas servir"); } });
   assert.equal(second, first);
   io.of("/").connect("A").receive("move");
   await first.flush();
   assert.equal(batches.flatMap((b) => b.events).filter((e) => e.k === "in").length, 1, "pas de double comptage");
   await first.stop();
-  assert.notEqual(observe(io, { mode: "detail", transport: () => {} }), first, "après stop(), un nouveau branchement est possible");
+  assert.notEqual(observe(io, { mode: "detail", groupNames: "clear", transport: () => {} }), first, "après stop(), un nouveau branchement est possible");
 });
 
 /* ---------- Durcissement (étape 3, bloc A) ---------- */
@@ -346,7 +346,7 @@ test("un écouteur du module qui échoue ne remonte rien au jeu", async () => {
 test("un collecteur qui réclame un instantané à chaque lot est limité", async () => {
   const batches: Batch[] = [];
   const io = new FakeServer();
-  const observer = observe(io, { mode: "detail",
+  const observer = observe(io, { mode: "detail", groupNames: "clear",
     flushIntervalMs: 60_000,
     snapshotIntervalMs: 60_000,
     minSnapshotIntervalMs: 80,
@@ -559,7 +559,7 @@ test("chaque envoi porte l'id du message entrant qui l'a déclenché, même apr�
   const move = got.find((e) => e.k === "in")!;
   assert.ok(move.k === "in" && typeof move.id === "number");
   const id = move.k === "in" ? move.id : -1;
-  const by = (k: string, ev?: string) => got.find((e) => e.k === k && (ev === undefined || (e as any).ev === ev || (e as any).room === ev)) as any;
+  const by = (k: string, ev?: string) => got.find((e) => e.k === k && (ev === undefined || (e as any).ev === ev || (e as any).group === ev)) as any;
   assert.equal(by("bcast", "state").cause, id);
   assert.equal(by("out", "move-ok").cause, id);
   assert.equal(by("leave", "room-1").cause, id);
@@ -578,5 +578,33 @@ test("lien cause → effet désactivable", async () => {
   await new Promise((r) => setImmediate(r));
   await observer.flush();
   assert.ok(events().every((e) => !("id" in e) && !("cause" in e)));
+  await observer.stop();
+});
+
+/* ---------- Format v1 générique (étape 3, bloc E) ---------- */
+
+test("format v1 : source dans le lot, noms des groupes anonymisés par défaut", async () => {
+  const io = new FakeServer();
+  const batches: Batch[] = [];
+  const observer = observe(io, { mode: "detail", flushIntervalMs: 60_000, transport: (b) => { batches.push(b); } });
+  const nsp = io.of("/");
+  const a = nsp.connect("A"); const b = nsp.connect("B");
+  a.join("partie-privee"); b.join("partie-privee");
+  a.to("partie-privee").emit("state", {});
+  nsp.adapter.broadcast({ data: ["direct"] }, { rooms: new Set(["B"]) });   // io.to(socketId) : un client
+  await observer.flush();
+  const batch = batches[0];
+  assert.equal(batch.v, 1);
+  assert.equal(batch.agent.lib, "socket.io");
+  const json = JSON.stringify(batch);
+  assert.ok(!json.includes("partie-privee"), "aucun nom de room en clair");
+  const joins = batch.events.filter((e) => e.k === "join").map((e) => e.k === "join" && e.group);
+  assert.match(String(joins[0]), /^g-[0-9a-f]{12}$/);
+  assert.equal(joins[0], joins[1], "même empreinte pour le même groupe");
+  const [state, direct] = batch.events.filter((e) => e.k === "bcast") as Extract<ObsEvent, { k: "bcast" }>[];
+  assert.deepEqual(state.groups, [joins[0]]);
+  assert.deepEqual(state.except, ["A"], "un id de client n'est pas anonymisé");
+  assert.deepEqual(direct.groups, ["B"]);
+  assert.deepEqual(batch.snapshot!.namespaces["/"].sockets.map((s) => s.groups), [[joins[0]], [joins[0]]]);
   await observer.stop();
 });

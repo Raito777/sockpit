@@ -39,7 +39,7 @@ throw new Error("gérée");`),
 };
 
 const dirs = Object.fromEntries(Object.entries(scenarios).map(([k, body]) => [k, makeGame(body)]));
-const quiet = { VISUALIZER_QUIET: "1" };
+const quiet = { SOCKPIT_QUIET: "1" };
 
 /** Événements reçus avant le déclenchement, et le déclenchement lui-même. */
 function triggerOf(events: { k: string }[]) {
@@ -49,7 +49,7 @@ function triggerOf(events: { k: string }[]) {
 }
 
 test("exception non captée : même arrêt que sans module, dernières secondes envoyées", async () => {
-  const without = await runGame(dirs.throw, "game.mjs", { ...quiet, VISUALIZER_URL: "" });
+  const without = await runGame(dirs.throw, "game.mjs", { ...quiet, SOCKPIT_URL: "" });
   const withModule = await runGame(dirs.throw, "game.mjs", quiet);
   assert.equal(without.code, 1);
   assert.equal(withModule.code, without.code, "même code de sortie");
@@ -60,7 +60,7 @@ test("exception non captée : même arrêt que sans module, dernières secondes 
 });
 
 test("promesse rejetée non gérée : même arrêt, source « rejection »", async () => {
-  const without = await runGame(dirs.reject, "game.mjs", { ...quiet, VISUALIZER_URL: "" });
+  const without = await runGame(dirs.reject, "game.mjs", { ...quiet, SOCKPIT_URL: "" });
   const withModule = await runGame(dirs.reject, "game.mjs", quiet);
   assert.equal(without.code, 1);
   assert.equal(withModule.code, without.code);

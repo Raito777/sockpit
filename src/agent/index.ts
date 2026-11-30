@@ -1,12 +1,13 @@
 /**
- * Module d'observation à ajouter au serveur Socket.IO du jeu.
+ * Sockpit — module d'observation (agent) pour un serveur Socket.IO.
  *
- *   import { observe } from "./agent";
+ *   import { observe } from "@sockpit/agent";
  *   const io = new Server(httpServer);
  *   observe(io, { collectorUrl: "http://127.0.0.1:4700/ingest" });
  *
  * Il ne modifie pas la logique du jeu : il écoute les connexions, les entrées et sorties
- * de room, les messages reçus et envoyés, et envoie des lots au collecteur toutes les 100 ms.
+ * de groupe (rooms), les messages reçus et envoyés, et envoie des lots au collecteur : compteurs en
+ * veille, chaque événement quand un administrateur regarde ou après un déclenchement.
  * Aucune dépendance : les types Socket.IO sont décrits structurellement ci-dessous.
  */
 
@@ -14,11 +15,12 @@ import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
+import { createHmac, randomBytes } from "node:crypto";
 import { hostname } from "node:os";
 import { estimateSize } from "./size.js";
-import type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
+import type { AgentInfo, AgentMode, Batch, CollectorReply, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
 
-export type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
+export type { AgentInfo, AgentMode, Batch, CollectorReply, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
 
 /* ---------- Types structurels (compatibles Socket.IO 4.x) ---------- */
 
@@ -68,17 +70,11 @@ interface ServerLike {
 
 /* ---------- Options ---------- */
 
-/**
- * Réponse facultative du collecteur à chaque lot :
- * - `snapshot: true` demande un instantané au prochain lot (délai minimal : minSnapshotIntervalMs) ;
- * - `detail: true` : un administrateur regarde, le module envoie chaque événement.
- *   Toute réponse sans `detail: true` (ou un échec d'envoi) ramène le module en veille.
- * - `trigger: "raison"` déclenche un enregistrement (bouton de l'interface, API HTTP du collecteur).
- */
-export type TransportReply = void | { snapshot?: boolean; detail?: boolean; trigger?: string };
+/** Réponse du collecteur à un lot (voir CollectorReply), ou rien. */
+export type TransportReply = void | CollectorReply;
 
 export interface ObserveOptions {
-  /** URL du collecteur. Défaut : $VISUALIZER_URL ou http://127.0.0.1:4700/ingest */
+  /** URL du collecteur. Défaut : $SOCKPIT_URL ou http://127.0.0.1:4700/ingest */
   collectorUrl?: string;
   /** En-têtes HTTP en plus (jeton d'accès plus tard). */
   headers?: Record<string, string>;
@@ -86,11 +82,16 @@ export interface ObserveOptions {
   transport?: (batch: Batch) => TransportReply | Promise<TransportReply>;
   /** Namespaces observés. Défaut : ["/"]. "*" = tous, y compris ceux créés plus tard. */
   namespaces?: string[] | "*";
-  /** Nom lisible d'un joueur, par exemple socket.data.name. */
+  /** Nom lisible d'un joueur, par exemple socket.data.name. Absent par défaut : joueurs anonymes. */
   label?: (socket: SocketLike) => string | undefined;
+  /**
+   * Noms des groupes (rooms) : "anonymous" (défaut) les remplace par une empreinte (HMAC à sel
+   * aléatoire, stable pendant la vie du processus) ; "clear" les envoie tels quels.
+   */
+  groupNames?: "anonymous" | "clear";
   /** Intervalle d'envoi des lots. Défaut : 100 ms. */
   flushIntervalMs?: number;
-  /** Intervalle des instantanés joueurs/rooms. Défaut : 10 000 ms. */
+  /** Intervalle des instantanés joueurs/groupes. Défaut : 10 000 ms. */
   snapshotIntervalMs?: number;
   /**
    * Délai minimal entre deux instantanés réclamés par le collecteur (ou après une panne).
@@ -223,7 +224,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   if (existing) return existing;
   const io = server as unknown as ServerLike;
   const collectorUrl =
-    options.collectorUrl ?? process.env.VISUALIZER_URL ?? "http://127.0.0.1:4700/ingest";
+    options.collectorUrl ?? process.env.SOCKPIT_URL ?? "http://127.0.0.1:4700/ingest";
   const flushIntervalMs = options.flushIntervalMs ?? 100;
   const snapshotIntervalMs = options.snapshotIntervalMs ?? 10_000;
   const minSnapshotIntervalMs = options.minSnapshotIntervalMs ?? 1_000;
@@ -250,7 +251,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     min: options.triggers?.disconnectBurst?.min ?? 20,
     ratio: options.triggers?.disconnectBurst?.ratio ?? 0.1,
   };
-  const agent = { id: options.id ?? `${hostname()}:${process.pid}`, host: hostname(), pid: process.pid };
+  const agent: AgentInfo = { id: options.id ?? `${hostname()}:${process.pid}`, host: hostname(), pid: process.pid, lib: "socket.io" };
+  const clearGroups = options.groupNames === "clear";
+  const groupSalt = randomBytes(16);
+  const groupCache = new Map<string, string>();
 
   const http = options.transport ? undefined : httpTransport(collectorUrl, options.headers ?? {});
   const send = options.transport ?? http!.send;
@@ -359,9 +363,9 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const push = (e: ObsEvent) => {
     if (stopped) return;
     stats.events++;
-    if (e.k === "in") count("in", e.ev, e.bytes, 0);
-    else if (e.k === "out") count("out", e.ev, e.bytes, 1);
-    else if (e.k === "bcast") count("bcast", e.ev, e.bytes, e.n);
+    if (e.k === "in") count("in", e.ev ?? UNNAMED, e.bytes, 0);
+    else if (e.k === "out") count("out", e.ev ?? UNNAMED, e.bytes, 1);
+    else if (e.k === "bcast") count("bcast", e.ev ?? UNNAMED, e.bytes, e.n);
     if (!detail) {
       // Veille : seuls les compteurs partent ; le détail reste quelques secondes en mémoire.
       if (recentMs > 0) remember(e);
@@ -372,7 +376,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       buffer.push(e);
     }
     if ((e.k === "in" || e.k === "out" || e.k === "bcast") && e.bytes > maxMessageBytes) {
-      fire("anomaly", `message trop gros : ${e.k} « ${e.ev} », ${e.bytes} octets estimés`);
+      fire("anomaly", `message trop gros : ${e.k} « ${e.ev ?? UNNAMED} », ${e.bytes} octets estimés`);
     }
   };
 
@@ -412,7 +416,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const sendNowSync = () => {
     try {
       const batch: Batch = {
-        v: 0, agent, seq: seq++, t: Date.now(), mode: "detail", dropped, events: buffer,
+        v: 1, agent, seq: seq++, t: Date.now(), mode: "detail", dropped, events: buffer,
       };
       buffer = [];
       dropped = 0;
@@ -474,10 +478,28 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
   /* ----- Observation d'un namespace ----- */
 
+  /**
+   * Nom d'une room dans le format : un id de socket connecté (room personnelle) désigne un client
+   * et reste tel quel ; un vrai groupe est anonymisé, sauf groupNames: "clear".
+   */
+  const groupName = (nsp: NamespaceLike, room: unknown): string => {
+    const name = String(room);
+    if (clearGroups || nsp.sockets.has(name)) return name;
+    let hashed = groupCache.get(name);
+    if (hashed === undefined) {
+      if (groupCache.size >= 10_000) groupCache.clear();
+      hashed = "g-" + createHmac("sha256", groupSalt).update(name).digest("hex").slice(0, 12);
+      groupCache.set(name, hashed);
+    }
+    return hashed;
+  };
+
   const watchNamespace = (nsp: NamespaceLike) => {
     if (observed.has(nsp.name)) return;
     observed.set(nsp.name, nsp);
     const ns = nsp.name;
+
+    const group = (room: unknown) => groupName(nsp, room);
 
     // Profondeur de diffusion en cours : pendant une diffusion, l'adaptateur appelle les
     // écouteurs sortants de chaque destinataire. On les ignore, la diffusion compte pour un.
@@ -549,8 +571,8 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         t: Date.now(),
         ns,
         from: inferSender(except, nsp),
-        rooms: [...rooms],
-        except: [...except],
+        groups: [...rooms].map(group),
+        except: [...except].map(group),
         ev: evName(data[0] ?? ""),
         bytes: sizeOf(data),
         n: countRecipients(adapter, rooms, except),
@@ -563,10 +585,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
       // Entrées et sorties de room (la room personnelle de chaque socket est ignorée).
       const onJoin: AnyFn = safe((room: string, sid: string) => {
-        if (room !== sid) push(withCause({ k: "join", t: Date.now(), ns, sid, room: String(room) }));
+        if (room !== sid) push(withCause({ k: "join", t: Date.now(), ns, sid, group: group(room) }));
       });
       const onLeave: AnyFn = safe((room: string, sid: string) => {
-        if (room !== sid) push(withCause({ k: "leave", t: Date.now(), ns, sid, room: String(room) }));
+        if (room !== sid) push(withCause({ k: "leave", t: Date.now(), ns, sid, group: group(room) }));
       });
       adapter.on("join-room", onJoin);
       adapter.on("leave-room", onLeave);
@@ -647,7 +669,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         sockets: [...nsp.sockets.values()].map((s) => ({
           sid: s.id,
           label: safeLabel(s),
-          rooms: [...s.rooms].filter((r) => r !== s.id),
+          groups: [...s.rooms].filter((r) => r !== s.id).map((r) => groupName(nsp, r)),
         })),
       };
     }
@@ -675,7 +697,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     } else {
       buffer = [];
     }
-    const batch: Batch = { v: 0, agent, seq: seq++, t: now, mode: detail ? "detail" : "watch", dropped, events };
+    const batch: Batch = { v: 1, agent, seq: seq++, t: now, mode: detail ? "detail" : "watch", dropped, events };
     if (countersDue) {
       batch.counters = takeCounters(now);
       lastCountersSent = now;
@@ -814,6 +836,8 @@ function httpTransport(url: string, headers: Record<string, string>) {
 
 /** Libellé regroupant les types d'événement au-delà du plafond. */
 const OTHER = "(autre)";
+/** Libellé des messages sans nom d'événement (WebSocket brut, sources futures). */
+const UNNAMED = "(sans nom)";
 /** Longueur maximale d'un nom d'événement (il vient du client). */
 const MAX_EV_LENGTH = 100;
 
@@ -845,7 +869,7 @@ process.stdin.on("end", () => {
  * Calée au banc d'essai : ~12 Mo de tas pour 63 000 événements (≈ 200 octets chacun).
  */
 function eventCost(e: ObsEvent): number {
-  return e.k === "bcast" ? 220 + (e.rooms.length + e.except.length) * 40 : 180;
+  return e.k === "bcast" ? 220 + (e.groups.length + e.except.length) * 40 : 180;
 }
 
 function clip(s: string, max: number): string {

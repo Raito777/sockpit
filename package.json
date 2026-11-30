@@ -1,8 +1,8 @@
 {
-  "name": "socketio-visualizer",
+  "name": "@sockpit/agent",
   "version": "0.0.1",
   "private": true,
-  "description": "Prototype : module d'observation Socket.IO et banc d'essai",
+  "description": "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic. Module d'observation (agent) et banc d'essai.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -18,7 +18,8 @@
     "bench:server:register": "node --env-file=bench/register.env --import tsx --import ./src/register.ts bench/server.ts --plain",
     "bench:server:register:cjs": "node --env-file=bench/register.env --import tsx --import ./src/register.ts bench/server-cjs.cjs",
     "bench:bots": "tsx bench/bots.ts",
-    "bench:profile": "tsx bench/profile.ts"
+    "bench:profile": "tsx bench/profile.ts",
+    "bench:linux": "bash bench/run.sh"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

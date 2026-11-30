@@ -38,6 +38,8 @@ const observer = OBSERVE
       ...(process.env.RECENT === "0" ? { recent: false as const } : {}),
       // CAUSE=0 : sans lien cause → effet (pour mesurer son coût).
       ...(process.env.CAUSE === "0" ? { cause: false } : {}),
+      // GROUPS=clear : noms des rooms en clair (pour mesurer le coût de l'anonymisation).
+      ...(process.env.GROUPS === "clear" ? { groupNames: "clear" as const } : {}),
       ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
     })
   : undefined;

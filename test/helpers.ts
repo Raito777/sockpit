@@ -48,7 +48,7 @@ module.exports = { Server, Namespace, Adapter };
 `;
 
 export function makeGame(gameBody: string) {
-  const dir = mkdtempSync(join(tmpdir(), "visualiseur-register-"));
+  const dir = mkdtempSync(join(tmpdir(), "sockpit-test-"));
   const pkg = join(dir, "node_modules", "socket.io");
   mkdirSync(pkg, { recursive: true });
   writeFileSync(join(pkg, "package.json"), JSON.stringify({
@@ -84,7 +84,7 @@ export async function runGame(
 
   const child = spawn(process.execPath, [...loaderArgs, "--import", registerPath, file], {
     cwd: dir,
-    env: { ...process.env, VISUALIZER_URL: `http://127.0.0.1:${port}/ingest`, ...env },
+    env: { ...process.env, SOCKPIT_URL: `http://127.0.0.1:${port}/ingest`, ...env },
   });
   let stdout = "";
   let stderr = "";

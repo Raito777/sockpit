@@ -1,42 +1,54 @@
 /**
- * Format d'événement v0 : le contrat entre le module (agent), le collecteur et la page.
+ * Format d'événement v1 (proposé, à valider) : le contrat entre le module (agent), le collecteur
+ * et la page. Description complète : docs/format-v1.md.
+ *
+ * Commun à tout WebSocket : chaque « source » (Socket.IO aujourd'hui, ws, uWebSockets.js,
+ * Colyseus plus tard) traduit ses notions dans ce format. Le collecteur et la page ne connaissent
+ * que ces notions génériques :
+ * - espace (`ns`) : namespace Socket.IO, chemin d'un serveur ws… ("/" s'il n'y en a qu'un) ;
+ * - client (`sid`) : une connexion (un joueur) ;
+ * - groupe : room Socket.IO, topic uWebSockets.js, room Colyseus… Noms anonymisés par défaut.
+ *
  * Jamais le contenu des messages : seulement le nom, la provenance, la destination et la taille.
  */
 
 export type ObsEvent =
+  /** un client se connecte ; `label` : nom lisible, facultatif et désactivé par défaut */
   | { k: "connect"; t: number; ns: string; sid: string; label?: string }
   | { k: "disconnect"; t: number; ns: string; sid: string; reason: string }
-  | { k: "join"; t: number; ns: string; sid: string; room: string; cause?: number }
-  | { k: "leave"; t: number; ns: string; sid: string; room: string; cause?: number }
+  /** un client entre dans un groupe ; `cause` : `id` du message entrant dont le traitement l'a provoqué */
+  | { k: "join"; t: number; ns: string; sid: string; group: string; cause?: number }
+  | { k: "leave"; t: number; ns: string; sid: string; group: string; cause?: number }
   /**
-   * joueur → serveur. `id` : numéro du message chez cet agent, repris par le champ `cause`
-   * des envois qu'il déclenche (absent si le lien cause → effet est désactivé).
+   * client → serveur. `ev` : nom de l'événement (absent si la source n'en a pas, WebSocket brut).
+   * `id` : numéro du message chez cet agent, repris par le champ `cause` des envois qu'il déclenche
+   * (absent si le lien cause → effet est désactivé).
    */
-  | { k: "in"; t: number; ns: string; sid: string; ev: string; bytes: number; id?: number }
-  /** serveur → un seul joueur (socket.emit). `cause` : `id` du message entrant qui l'a déclenché */
-  | { k: "out"; t: number; ns: string; sid: string; ev: string; bytes: number; cause?: number }
-  /** serveur → une ou plusieurs rooms (io.to(room).emit, socket.to(room).emit, io.emit…) */
+  | { k: "in"; t: number; ns: string; sid: string; ev?: string; bytes: number; id?: number }
+  /** serveur → un seul client */
+  | { k: "out"; t: number; ns: string; sid: string; ev?: string; bytes: number; cause?: number }
+  /** serveur → un ou plusieurs groupes, ou tout l'espace */
   | {
       k: "bcast";
       t: number;
       ns: string;
-      /** id du joueur émetteur (déduit de la liste d'exclusion) ou "server" */
+      /** client émetteur (quand la source sait le déduire) ou "server" */
       from: string;
-      /** rooms visées ; vide = tout le namespace */
-      rooms: string[];
+      /** groupes visés ; vide = tout l'espace. Un `sid` y désigne un seul client. */
+      groups: string[];
+      /** groupes ou clients exclus */
       except: string[];
-      ev: string;
+      ev?: string;
       bytes: number;
       /** nombre de destinataires sur ce serveur */
       n: number;
       /** `id` du message entrant qui a déclenché la diffusion (absent pour une boucle de jeu, un minuteur…) */
       cause?: number;
     }
-
   /**
    * Déclenchement d'un enregistrement : le module envoie les dernières secondes gardées en mémoire
    * (événements antérieurs à celui-ci), puis le détail pendant la durée d'enregistrement.
-   * Pas de namespace : le déclenchement concerne tout le serveur.
+   * Pas d'espace : le déclenchement concerne tout le serveur.
    */
   | { k: "trigger"; t: number; source: TriggerSource; reason: string };
 
@@ -50,19 +62,17 @@ export type TriggerSource = "error" | "rejection" | "game" | "anomaly" | "collec
 
 export type ObsEventKind = ObsEvent["k"];
 
+/** État complet : clients connectés et leurs groupes, par espace. Envoyé en mode détail seulement. */
 export interface Snapshot {
   t: number;
-  namespaces: Record<
-    string,
-    { sockets: { sid: string; label?: string; rooms: string[] }[] }
-  >;
+  namespaces: Record<string, { sockets: { sid: string; label?: string; groups: string[] }[] }>;
 }
 
 /** Compteurs d'un type de message sur la fenêtre (veille comme détail). */
 export interface TypeCounter {
-  /** sens : "in" (joueur → serveur), "out" (serveur → un joueur), "bcast" (serveur → groupes) */
+  /** sens : "in" (client → serveur), "out" (serveur → un client), "bcast" (serveur → groupes) */
   dir: "in" | "out" | "bcast";
-  /** nom de l'événement ; "(autre)" regroupe les types au-delà du plafond */
+  /** nom de l'événement ; "(sans nom)" si la source n'en a pas, "(autre)" au-delà du plafond de types */
   ev: string;
   /** nombre de messages */
   n: number;
@@ -77,7 +87,7 @@ export interface Counters {
   /** début et fin de la fenêtre couverte (ms) */
   from: number;
   to: number;
-  /** joueurs connectés et groupes non vides à la fin de la fenêtre (namespaces observés) */
+  /** clients connectés et groupes non vides à la fin de la fenêtre (espaces observés) */
   players: number;
   groups: number;
   types: TypeCounter[];
@@ -89,16 +99,38 @@ export interface Counters {
  */
 export type AgentMode = "watch" | "detail";
 
+/** Identité de l'agent : un processus serveur observé. */
+export interface AgentInfo {
+  id: string;
+  host: string;
+  pid: number;
+  /** source : bibliothèque WebSocket observée ("socket.io" aujourd'hui ; "ws"… plus tard) */
+  lib: string;
+}
+
 export interface Batch {
-  v: 0;
-  agent: { id: string; host: string; pid: number };
+  v: 1;
+  agent: AgentInfo;
   seq: number;
   t: number;
   mode: AgentMode;
   /** événements perdus depuis le lot précédent (tampon plein ou collecteur injoignable) */
   dropped: number;
-  /** vide en veille */
+  /** vide en veille (sauf fin d'un enregistrement) */
   events: ObsEvent[];
   snapshot?: Snapshot;
   counters?: Counters;
+}
+
+/**
+ * Réponse facultative du collecteur à chaque lot (corps JSON d'une réponse 200 ; 204 = rien) :
+ * - `snapshot: true` demande un instantané au prochain lot (délai minimal côté module) ;
+ * - `detail: true` : un administrateur regarde, le module envoie chaque événement ;
+ *   toute réponse sans `detail: true` (ou un échec d'envoi) ramène le module en veille ;
+ * - `trigger: "raison"` déclenche un enregistrement (bouton de l'interface, API HTTP).
+ */
+export interface CollectorReply {
+  snapshot?: boolean;
+  detail?: boolean;
+  trigger?: string;
 }

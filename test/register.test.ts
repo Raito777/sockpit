@@ -37,21 +37,21 @@ const dir = makeGame(GAME_BODY);
 
 for (const file of ["game.mjs", "game.cjs"]) {
   test(`branchement sans code, jeu en ${file.endsWith(".mjs") ? "import" : "require"}`, async () => {
-    const { code, stdout, stderr, events } = await runGame(dir, file, { VISUALIZER_LABEL: "data.name", VISUALIZER_MODE: "detail" });
+    const { code, stdout, stderr, events } = await runGame(dir, file, { SOCKPIT_LABEL: "data.name", SOCKPIT_MODE: "detail", SOCKPIT_GROUP_NAMES: "clear" });
     assert.equal(code, 0, stderr);
-    assert.match(stdout, /\[visualiseur\] observation active/);
+    assert.match(stdout, /\[sockpit\] observation active/);
     const connect = events.find((e) => e.k === "connect");
-    assert.equal(connect?.k === "connect" && connect.label, "Alice", "nom lu via VISUALIZER_LABEL");
-    assert.ok(events.some((e) => e.k === "join" && e.room === "room-1"));
+    assert.equal(connect?.k === "connect" && connect.label, "Alice", "nom lu via SOCKPIT_LABEL");
+    assert.ok(events.some((e) => e.k === "join" && e.group === "room-1"));
     const bcast = events.find((e) => e.k === "bcast");
     assert.ok(bcast && bcast.k === "bcast", "diffusion vue malgré io.adapter() appelé après le branchement");
-    assert.deepEqual([bcast.ev, bcast.rooms, bcast.n], ["state", ["room-1"], 1]);
+    assert.deepEqual([bcast.ev, bcast.groups, bcast.n], ["state", ["room-1"], 1]);
     assert.equal(events.filter((e) => e.k === "out").length, 0, "pas de double comptage pendant la diffusion");
   });
 }
 
-test("sans VISUALIZER_URL, le fichier ne fait rien", async () => {
-  const { code, stdout, events } = await runGame(dir, "game.mjs", { VISUALIZER_URL: "" });
+test("sans SOCKPIT_URL, le fichier ne fait rien", async () => {
+  const { code, stdout, events } = await runGame(dir, "game.mjs", { SOCKPIT_URL: "" });
   assert.equal(code, 0);
   assert.doesNotMatch(stdout, /observation active/);
   assert.match(stdout, /of patched: false/);

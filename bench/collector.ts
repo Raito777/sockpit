@@ -1,6 +1,7 @@
 /**
- * Mini-collecteur du banc d'essai : reçoit les lots du module, vérifie le format,
- * reconstruit l'état (joueurs, rooms) et affiche des statistiques toutes les 5 secondes.
+ * Mini-collecteur du banc d'essai : reçoit les lots du module, vérifie le format v1,
+ * reconstruit l'état (clients, groupes) et affiche des statistiques toutes les 5 secondes.
+ * Il ne connaît que les notions génériques du format (espace, client, groupe), rien de Socket.IO.
  *
  *   npm run bench:collector          (port 4700, ou PORT=…)
  *   GET http://127.0.0.1:4700/stats  → état courant en JSON
@@ -26,15 +27,15 @@ const causeStats = new Map<string, [number, number]>();
 const REQUIRED: Record<ObsEvent["k"], string[]> = {
   connect: ["sid"],
   disconnect: ["sid", "reason"],
-  join: ["sid", "room"],
-  leave: ["sid", "room"],
-  in: ["sid", "ev", "bytes"],
-  out: ["sid", "ev", "bytes"],
-  bcast: ["from", "rooms", "except", "ev", "bytes", "n"],
+  join: ["sid", "group"],
+  leave: ["sid", "group"],
+  in: ["sid", "bytes"],
+  out: ["sid", "bytes"],
+  bcast: ["from", "groups", "except", "bytes", "n"],
   trigger: ["source", "reason"],
 };
 
-// État reconstruit : sid → rooms
+// État reconstruit : client → groupes
 const players = new Map<string, Set<string>>();
 // Un exemple par type et par nom d'événement (bcast:state, bcast:tick, in:move…)
 const samples = new Map<string, ObsEvent>();
@@ -71,15 +72,17 @@ function apply(e: ObsEvent) {
       players.delete(e.sid);
       break;
     case "join":
-      (players.get(e.sid) ?? players.set(e.sid, new Set()).get(e.sid)!).add(e.room);
+      (players.get(e.sid) ?? players.set(e.sid, new Set()).get(e.sid)!).add(e.group);
       break;
     case "leave":
-      players.get(e.sid)?.delete(e.room);
+      players.get(e.sid)?.delete(e.group);
       break;
   }
 }
 
 function validate(e: any): boolean {
+  // Champs facultatifs typés s'ils sont présents ; nom d'événement borné (il vient d'un client).
+  if (e?.ev !== undefined && (typeof e.ev !== "string" || e.ev.length > 100)) return false;
   if (!e || typeof e.k !== "string" || !(e.k in REQUIRED)) return false;
   if (typeof e.t !== "number") return false;
   if (e.k !== "trigger" && typeof e.ns !== "string") return false;
@@ -88,6 +91,7 @@ function validate(e: any): boolean {
 
 /** Retourne true si le collecteur doit demander un instantané à l'agent. */
 function ingest(batch: Batch, rawBytes: number): boolean {
+  if (batch.v !== 1) throw new Error(`format ${batch.v} non pris en charge`);
   const now = Date.now();
   totals.batches++;
   win.batches++;
@@ -109,7 +113,7 @@ function ingest(batch: Batch, rawBytes: number): boolean {
     synced.add(batch.agent.id);
     players.clear();
     for (const nsp of Object.values(batch.snapshot.namespaces))
-      for (const s of nsp.sockets) players.set(s.sid, new Set(s.rooms));
+      for (const s of nsp.sockets) players.set(s.sid, new Set(s.groups));
   }
 
   for (const e of batch.events) {
@@ -124,11 +128,11 @@ function ingest(batch: Batch, rawBytes: number): boolean {
       // Le tampon arrive par morceaux de 5 000 : le déclenchement est dans le dernier.
       console.log(`[collecteur] DÉCLENCHEMENT ${e.source} : ${e.reason} (${history} événements antérieurs dans ce lot, le dernier des morceaux du tampon)`);
     }
-    const key = "ev" in e ? `${e.k}:${e.ev}` : e.k;
+    const key = e.k === "in" || e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev ?? "(sans nom)"}` : e.k;
     if (!samples.has(key)) samples.set(key, e);
     if (e.k === "in" || e.k === "out" || e.k === "bcast") win.payloadBytes += e.bytes;
     if (e.k === "out" || e.k === "bcast" || e.k === "join" || e.k === "leave") {
-      const key = e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev}` : e.k;
+      const key = e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev ?? "(sans nom)"}` : e.k;
       const s = causeStats.get(key) ?? causeStats.set(key, [0, 0]).get(key)!;
       s[0]++;
       if (e.cause !== undefined) s[1]++;
@@ -146,10 +150,10 @@ function ingest(batch: Batch, rawBytes: number): boolean {
   return !synced.has(batch.agent.id);
 }
 
-function roomCount() {
-  const rooms = new Set<string>();
-  for (const r of players.values()) for (const x of r) rooms.add(x);
-  return rooms.size;
+function groupCount() {
+  const groups = new Set<string>();
+  for (const g of players.values()) for (const x of g) groups.add(x);
+  return groups.size;
 }
 
 function report() {
@@ -165,7 +169,7 @@ function report() {
     .join("  ");
   console.log(
     `[collecteur] admin=${admin ? "oui" : "non"} lots(${modes || "aucun"})${watch}\n` +
-      `[collecteur] joueurs=${players.size} rooms=${roomCount()} | ${kinds || "aucun événement"}` +
+      `[collecteur] joueurs=${players.size} groupes=${groupCount()} | ${kinds || "aucun événement"}` +
       ` | livraisons=${rate(win.deliveries)}/s | lots=${rate(win.batches)}/s` +
       ` | réseau module→collecteur=${(win.bytesIn / secs / 1024).toFixed(0)} Ko/s` +
       ` | taille messages=${(win.payloadBytes / secs / 1024).toFixed(0)} Ko/s` +
@@ -214,7 +218,7 @@ const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify(
-        { players: players.size, rooms: roomCount(), totals, seqGaps, samples: Object.fromEntries(samples) },
+        { players: players.size, groups: groupCount(), totals, seqGaps, samples: Object.fromEntries(samples) },
         null,
         2,
       ),

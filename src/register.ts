@@ -1,17 +1,18 @@
 /**
- * Branchement sans code : Node charge ce fichier avant le jeu, et il se branche tout seul
+ * Sockpit — branchement sans code : Node charge ce fichier avant le jeu, et il se branche tout seul
  * sur chaque serveur Socket.IO créé par le jeu.
  *
- *   NODE_OPTIONS="--import socketio-visualizer/register"  VISUALIZER_URL=http://127.0.0.1:4700/ingest  npm start
+ *   NODE_OPTIONS="--import @sockpit/agent/register"  SOCKPIT_URL=http://127.0.0.1:4700/ingest  npm start
  *
  * Variables d'environnement :
- *   VISUALIZER_URL         adresse du collecteur. Absente : ce fichier ne fait rien.
- *   VISUALIZER_LABEL       chemin du nom lisible d'un joueur sur le socket, ex. data.name ou handshake.query.name
- *   VISUALIZER_NAMESPACES  "*" (défaut : tous) ou liste séparée par des virgules, ex. /,/admin
- *   VISUALIZER_TOKEN       jeton envoyé au collecteur (en-tête Authorization: Bearer …)
- *   VISUALIZER_ID          identifiant de ce serveur (défaut : nom de la machine:pid)
- *   VISUALIZER_MODE        "auto" (défaut : veille jusqu'à ce que le collecteur demande le détail) ou "detail"
- *   VISUALIZER_QUIET=1     pas de message au démarrage
+ *   SOCKPIT_URL            adresse du collecteur. Absente : ce fichier ne fait rien.
+ *   SOCKPIT_LABEL          chemin du nom lisible d'un joueur sur le socket, ex. data.name ou handshake.query.name
+ *   SOCKPIT_NAMESPACES     "*" (défaut : tous) ou liste séparée par des virgules, ex. /,/admin
+ *   SOCKPIT_TOKEN          jeton envoyé au collecteur (en-tête Authorization: Bearer …)
+ *   SOCKPIT_ID             identifiant de ce serveur (défaut : nom de la machine:pid)
+ *   SOCKPIT_MODE           "auto" (défaut : veille jusqu'à ce que le collecteur demande le détail) ou "detail"
+ *   SOCKPIT_GROUP_NAMES    "clear" pour envoyer les noms des groupes (rooms) en clair (défaut : anonymisés)
+ *   SOCKPIT_QUIET=1        pas de message au démarrage
  *
  * Fonctionne que le jeu utilise import ou require : dans les deux cas, Socket.IO est chargé par
  * le chargeur CommonJS de Node (Module._load), que ce fichier observe.
@@ -22,16 +23,17 @@ import { isObserved, observe, type ObserveOptions } from "./agent/index.js";
 
 const env = process.env;
 
-if (env.VISUALIZER_URL) install(env.VISUALIZER_URL);
+if (env.SOCKPIT_URL) install(env.SOCKPIT_URL);
 
 function install(collectorUrl: string) {
   const options: ObserveOptions = {
     collectorUrl,
-    namespaces: parseNamespaces(env.VISUALIZER_NAMESPACES),
-    ...(env.VISUALIZER_TOKEN ? { headers: { authorization: `Bearer ${env.VISUALIZER_TOKEN}` } } : {}),
-    ...(env.VISUALIZER_ID ? { id: env.VISUALIZER_ID } : {}),
-    ...(env.VISUALIZER_LABEL ? { label: pathReader(env.VISUALIZER_LABEL) } : {}),
-    ...(env.VISUALIZER_MODE === "detail" ? { mode: "detail" as const } : {}),
+    namespaces: parseNamespaces(env.SOCKPIT_NAMESPACES),
+    ...(env.SOCKPIT_TOKEN ? { headers: { authorization: `Bearer ${env.SOCKPIT_TOKEN}` } } : {}),
+    ...(env.SOCKPIT_ID ? { id: env.SOCKPIT_ID } : {}),
+    ...(env.SOCKPIT_LABEL ? { label: pathReader(env.SOCKPIT_LABEL) } : {}),
+    ...(env.SOCKPIT_MODE === "detail" ? { mode: "detail" as const } : {}),
+    ...(env.SOCKPIT_GROUP_NAMES === "clear" ? { groupNames: "clear" as const } : {}),
   };
 
   const loader = Module as unknown as { _load: (...args: unknown[]) => unknown };
@@ -76,15 +78,15 @@ function install(collectorUrl: string) {
     try {
       if (isObserved(io)) {
         // Le jeu appelle déjà observe(io) dans son code : on garde ce branchement-là.
-        if (env.VISUALIZER_QUIET !== "1") console.log("[visualiseur] déjà branché par observe() dans le jeu");
+        if (env.SOCKPIT_QUIET !== "1") console.log("[sockpit] déjà branché par observe() dans le jeu");
         return;
       }
       observe(io as { of(name: string): unknown }, options);
-      if (env.VISUALIZER_QUIET !== "1") {
-        console.log(`[visualiseur] observation active → ${collectorUrl}`);
+      if (env.SOCKPIT_QUIET !== "1") {
+        console.log(`[sockpit] observation active → ${collectorUrl}`);
       }
     } catch (err) {
-      console.warn("[visualiseur] branchement impossible, le jeu continue sans observation :", err);
+      console.warn("[sockpit] branchement impossible, le jeu continue sans observation :", err);
     }
   }
 }
