@@ -56,7 +56,7 @@ function options(width: number): uPlot.Options {
     cursor: { drag: { x: false, y: false } },
     scales: { x: { time: true }, y: { range: (_u, _min, max) => [0, Math.max(1, max * 1.1)] } },
     axes: [
-      { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, values: (_u, splits) => splits.map(hms) },
+      { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, incrs: [1, 2, 5, 10, 15, 30, 60, 120, 300, 600], values: (_u, splits) => splits.map(hms) },
       { stroke: "currentColor", grid: { stroke: "rgba(128,128,128,.15)" }, size: 50 },
       { scale: "d", side: 1, stroke: "currentColor", grid: { show: false }, size: 60 },
     ],

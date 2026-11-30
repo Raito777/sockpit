@@ -6,10 +6,11 @@
  * Redessinée à chaque lot (10 fois par seconde au plus), pas en continu.
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { ObsEvent } from "@sockpit/protocol";
 import type { Recording } from "../data/recording.js";
-import { layout, traffic, type MapLayout } from "../data/map.js";
+import { highlight, layout, traffic, type MapLayout } from "../data/map.js";
 
-const props = defineProps<{ recording: Recording; version: number; cursor: number | null }>();
+const props = defineProps<{ recording: Recording; version: number; cursor: number | null; selected: ObsEvent | null }>();
 const emit = defineEmits<{ "select-client": [sid: string] }>();
 
 const canvas = ref<HTMLCanvasElement>();
@@ -89,6 +90,20 @@ function draw() {
   // Serveur.
   ctx.fillStyle = "#1c7ed6";
   ctx.beginPath(); ctx.arc(X(0.5), Y(0.5), dot * 3, 0, Math.PI * 2); ctx.fill();
+
+  // Message sélectionné : son chemin et ses destinataires, bien visibles.
+  const hl = props.selected ? highlight(props.selected, L) : undefined;
+  if (hl) {
+    const accent = style.getPropertyValue("--accent") || "#1c7ed6";
+    ctx.strokeStyle = accent;
+    ctx.fillStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (const [a, b] of hl.segments) { ctx.moveTo(X(a.x), Y(a.y)); ctx.lineTo(X(b.x), Y(b.y)); }
+    ctx.stroke();
+    for (const c of hl.rings) { ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * side + 3, 0, Math.PI * 2); ctx.stroke(); }
+    for (const p of hl.points) { ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), dot * 2.2, 0, Math.PI * 2); ctx.fill(); }
+  }
   drawMs.value = Math.round((performance.now() - started) * 10) / 10;
 }
 
@@ -116,7 +131,7 @@ onMounted(() => {
   resize.observe(el);
   draw();
 });
-watch(() => [props.version, props.cursor], draw);
+watch(() => [props.version, props.cursor, props.selected], draw);
 onBeforeUnmount(() => resize?.disconnect());
 defineExpose({ drawMs });
 </script>

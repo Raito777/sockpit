@@ -72,6 +72,61 @@ function spiral(k: number, n: number): Point {
   return { x: rr * Math.cos(a) * 0.9, y: rr * Math.sin(a) * 0.9 };
 }
 
+/** Ce qu'il faut souligner sur la carte pour un message sélectionné. */
+export interface Highlight {
+  segments: [Point, Point][];
+  /** grappes visées */
+  rings: (Point & { r: number })[];
+  /** clients concernés (émetteur, destinataire) */
+  points: Point[];
+}
+
+/** Chemin d'un message sur la carte : émetteur → serveur → groupes ou client destinataire. */
+export function highlight(e: ObsEvent, L: MapLayout): Highlight {
+  const h: Highlight = { segments: [], rings: [], points: [] };
+  const client = (sid: string) => L.clients.get(sid);
+  const group = (g: string) => L.groups.get(g);
+  switch (e.k) {
+    case "in":
+    case "out": {
+      const p = client(e.sid);
+      if (p) { h.segments.push([p, L.server]); h.points.push(p); }
+      break;
+    }
+    case "bcast": {
+      const from = e.from !== "server" ? client(e.from) : undefined;
+      if (from) { h.segments.push([from, L.server]); h.points.push(from); }
+      for (const g of e.groups) {
+        const c = group(g) ?? client(g);
+        if (!c) continue;
+        h.segments.push([L.server, c]);
+        if ("r" in c) h.rings.push(c as Point & { r: number });
+        else h.points.push(c);
+      }
+      // Tout l'espace : toutes les grappes.
+      if (e.groups.length === 0) for (const c of L.groups.values()) { h.segments.push([L.server, c]); h.rings.push(c); }
+      break;
+    }
+    case "join":
+    case "leave": {
+      const p = client(e.sid);
+      const c = group(e.group);
+      if (p) h.points.push(p);
+      if (c) h.rings.push(c);
+      if (p && c) h.segments.push([p, c]);
+      break;
+    }
+    case "connect":
+    case "disconnect":
+    case "wire": {
+      const p = client(e.sid);
+      if (p) h.points.push(p);
+      break;
+    }
+  }
+  return h;
+}
+
 /** Trafic agrégé : par client (vers et depuis le serveur) et par groupe (diffusions). */
 export interface Traffic {
   /** client → serveur */

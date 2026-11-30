@@ -77,7 +77,7 @@ function toggleKind(k: (typeof KINDS)[number]) {
         @select="s.select"
       />
       <div class="side">
-        <NetworkMap :recording="s.recording.value" :version="s.version.value" :cursor="s.cursor.value" @select-client="(sid) => (s.filter.client = sid)" />
+        <NetworkMap :recording="s.recording.value" :version="s.version.value" :cursor="s.cursor.value" :selected="s.selected.value" @select-client="(sid) => (s.filter.client = sid)" />
         <EventDetail :event="s.selected.value" :recording="s.recording.value" :version="s.version.value" @select="s.select" />
       </div>
     </main>

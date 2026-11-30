@@ -47,3 +47,15 @@ describe("carte", () => {
     expect(ms).toBeLessThan(20);
   });
 });
+
+describe("carte : message sélectionné", () => {
+  test("une diffusion d'un joueur : joueur → serveur → grappe du groupe visé", async () => {
+    const { highlight } = await import("../src/data/map.js");
+    const L = layout(new Map([["g1", ["A", "B"]], ["g2", ["C"]]]), []);
+    const h = highlight({ k: "bcast", t: 1, ns: "/", from: "A", groups: ["g2"], except: ["A"], ev: "state", bytes: 1, n: 1 }, L);
+    expect(h.segments).toEqual([[L.clients.get("A"), L.server], [L.server, L.groups.get("g2")]]);
+    expect(h.rings).toEqual([L.groups.get("g2")]);
+    const all = highlight({ k: "bcast", t: 1, ns: "/", from: "server", groups: [], except: [], ev: "tick", bytes: 1, n: 3 }, L);
+    expect(all.rings.length).toBe(2);
+  });
+});
