@@ -36,6 +36,8 @@ const observer = OBSERVE
       mode: process.env.MODE === "detail" ? "detail" : "auto",
       // RECENT=0 : sans tampon des dernières secondes (pour mesurer son coût).
       ...(process.env.RECENT === "0" ? { recent: false as const } : {}),
+      // CAUSE=0 : sans lien cause → effet (pour mesurer son coût).
+      ...(process.env.CAUSE === "0" ? { cause: false } : {}),
       ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
     })
   : undefined;

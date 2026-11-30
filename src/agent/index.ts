@@ -12,6 +12,7 @@
 
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { hostname } from "node:os";
 import { estimateSize } from "./size.js";
@@ -47,6 +48,8 @@ interface SocketLike {
   onAnyOutgoing?(fn: AnyFn): unknown;
   offAnyOutgoing?(fn?: AnyFn): unknown;
   on(event: string, fn: AnyFn): unknown;
+  /** Socket.IO 4.x : appelée après les écouteurs onAny, exécute les gestionnaires du jeu. */
+  dispatch?(event: unknown[]): unknown;
 }
 
 interface NamespaceLike {
@@ -117,6 +120,11 @@ export interface ObserveOptions {
   recent?: false | { ms?: number; maxBytes?: number };
   /** Durée d'envoi du détail après un déclenchement. Défaut : 30 000 ms. */
   recordMs?: number;
+  /**
+   * Lien cause → effet : chaque envoi porte l'`id` du message entrant dont le gestionnaire l'a
+   * produit, même après un await (AsyncLocalStorage). Défaut : true.
+   */
+  cause?: boolean;
   /** Déclenchements automatiques. */
   triggers?: {
     /** Exception non captée et promesse rejetée non gérée. Défaut : true. */
@@ -227,6 +235,14 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const recentMs = options.recent === false ? 0 : (options.recent?.ms ?? 30_000);
   const recentMaxBytes = options.recent === false ? 0 : (options.recent?.maxBytes ?? 16 * 1024 * 1024);
   const recordMs = options.recordMs ?? 30_000;
+  const causes = options.cause === false ? undefined : new AsyncLocalStorage<number>();
+  let inSeq = 0;
+  /** Ajoute le lien vers le message entrant en cours de traitement, s'il y en a un. */
+  const withCause = (e: ObsEvent): ObsEvent => {
+    const c = causes?.getStore();
+    if (c !== undefined) (e as { cause?: number }).cause = c;
+    return e;
+  };
   const watchErrors = options.triggers?.errors !== false;
   const maxMessageBytes = options.triggers?.maxMessageBytes === false ? Infinity : (options.triggers?.maxMessageBytes ?? 512 * 1024);
   const burst = options.triggers?.disconnectBurst === false ? undefined : {
@@ -474,14 +490,36 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       // (socket.data.name…) n'est connu qu'après eux. On le lit juste après.
       if (options.label) queueMicrotask(() => { connected.label = safeLabel(socket); });
 
+      // Message entrant en attente de dispatch() : posé par onIn, repris juste après par dispatch.
+      let pending: number | undefined;
       const onIn: AnyFn = safe((event: string, ...args: unknown[]) => {
-        push({ k: "in", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) });
+        const e: ObsEvent = { k: "in", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) };
+        if (causes) pending = e.id = ++inSeq;
+        push(e);
       });
       socket.onAny(onIn);
 
+      // Socket.IO appelle les écouteurs onAny puis dispatch(), qui exécute les gestionnaires du jeu
+      // au tick suivant. En exécutant dispatch() dans le contexte du message, tout ce que ses
+      // gestionnaires envoient (même après un await) porte son id.
+      const originalDispatch = socket.dispatch;
+      if (causes && typeof originalDispatch === "function") {
+        const store = causes;
+        const dispatch = function (this: SocketLike, ...args: [unknown[]]) {
+          const id = pending;
+          pending = undefined;
+          if (id === undefined) return originalDispatch.apply(this, args);
+          return store.run(id, () => originalDispatch.apply(this, args));
+        };
+        socket.dispatch = dispatch;
+        cleanups.push(() => {
+          if (socket.dispatch === dispatch) socket.dispatch = originalDispatch;
+        });
+      }
+
       const onOut: AnyFn = safe((event: string, ...args: unknown[]) => {
         if (broadcasting > 0) return;
-        push({ k: "out", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) });
+        push(withCause({ k: "out", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) }));
       });
       socket.onAnyOutgoing?.(onOut);
 
@@ -506,7 +544,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       const data: unknown[] = Array.isArray(packet?.data) ? packet.data : [];
       const rooms = opts?.rooms ?? new Set<string>();
       const except = opts?.except ?? new Set<string>();
-      push({
+      push(withCause({
         k: "bcast",
         t: Date.now(),
         ns,
@@ -516,7 +554,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         ev: evName(data[0] ?? ""),
         bytes: sizeOf(data),
         n: countRecipients(adapter, rooms, except),
-      });
+      }));
     };
 
     /** Branche le module sur un adaptateur ; renvoie de quoi le débrancher. */
@@ -525,10 +563,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
       // Entrées et sorties de room (la room personnelle de chaque socket est ignorée).
       const onJoin: AnyFn = safe((room: string, sid: string) => {
-        if (room !== sid) push({ k: "join", t: Date.now(), ns, sid, room: String(room) });
+        if (room !== sid) push(withCause({ k: "join", t: Date.now(), ns, sid, room: String(room) }));
       });
       const onLeave: AnyFn = safe((room: string, sid: string) => {
-        if (room !== sid) push({ k: "leave", t: Date.now(), ns, sid, room: String(room) });
+        if (room !== sid) push(withCause({ k: "leave", t: Date.now(), ns, sid, room: String(room) }));
       });
       adapter.on("join-room", onJoin);
       adapter.on("leave-room", onLeave);

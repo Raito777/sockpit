@@ -6,12 +6,15 @@
 export type ObsEvent =
   | { k: "connect"; t: number; ns: string; sid: string; label?: string }
   | { k: "disconnect"; t: number; ns: string; sid: string; reason: string }
-  | { k: "join"; t: number; ns: string; sid: string; room: string }
-  | { k: "leave"; t: number; ns: string; sid: string; room: string }
-  /** joueur → serveur */
-  | { k: "in"; t: number; ns: string; sid: string; ev: string; bytes: number }
-  /** serveur → un seul joueur (socket.emit) */
-  | { k: "out"; t: number; ns: string; sid: string; ev: string; bytes: number }
+  | { k: "join"; t: number; ns: string; sid: string; room: string; cause?: number }
+  | { k: "leave"; t: number; ns: string; sid: string; room: string; cause?: number }
+  /**
+   * joueur → serveur. `id` : numéro du message chez cet agent, repris par le champ `cause`
+   * des envois qu'il déclenche (absent si le lien cause → effet est désactivé).
+   */
+  | { k: "in"; t: number; ns: string; sid: string; ev: string; bytes: number; id?: number }
+  /** serveur → un seul joueur (socket.emit). `cause` : `id` du message entrant qui l'a déclenché */
+  | { k: "out"; t: number; ns: string; sid: string; ev: string; bytes: number; cause?: number }
   /** serveur → une ou plusieurs rooms (io.to(room).emit, socket.to(room).emit, io.emit…) */
   | {
       k: "bcast";
@@ -26,6 +29,8 @@ export type ObsEvent =
       bytes: number;
       /** nombre de destinataires sur ce serveur */
       n: number;
+      /** `id` du message entrant qui a déclenché la diffusion (absent pour une boucle de jeu, un minuteur…) */
+      cause?: number;
     }
 
   /**

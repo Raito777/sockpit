@@ -22,8 +22,9 @@ class FakeSocket extends EventEmitter {
   offAny(fn: Fn) { this.anyIn = this.anyIn.filter((f) => f !== fn); }
   onAnyOutgoing(fn: Fn) { this.anyOut.push(fn); }
   offAnyOutgoing(fn: Fn) { this.anyOut = this.anyOut.filter((f) => f !== fn); }
-  /** message reçu du client */
-  receive(ev: string, ...args: unknown[]) { for (const f of this.anyIn) f(ev, ...args); }
+  /** message reçu du client : écouteurs onAny, puis dispatch() comme Socket.IO 4.x */
+  receive(ev: string, ...args: unknown[]) { for (const f of this.anyIn) f(ev, ...args); this.dispatch([ev, ...args]); }
+  dispatch(event: unknown[]) { process.nextTick(() => { if (event[0] !== "error") this.emit(...(event as [string])); }); }
   /** socket.emit : envoi direct */
   send(ev: string, ...args: unknown[]) { this.notifyOutgoing({ data: [ev, ...args] }); }
   notifyOutgoing(packet: { data: unknown[] }) { for (const f of this.anyOut) f(...packet.data); }
@@ -535,4 +536,47 @@ test("trigger() exporté atteint tous les serveurs observés", async () => {
   for (const x of [one, two]) assert.equal(x.observer.stats().triggers, 1);
   await one.observer.stop(); await two.observer.stop();
   assert.ok(process.listenerCount("uncaughtExceptionMonitor") <= 1, "un seul écouteur partagé");
+});
+
+/* ---------- Lien cause → effet (étape 3, bloc D) ---------- */
+
+test("chaque envoi porte l'id du message entrant qui l'a déclenché, même après un await", async () => {
+  const { nsp, observer, events } = setup();
+  const a = nsp.connect("A");
+  const b = nsp.connect("B");
+  a.join("room-1"); b.join("room-1");
+  a.on("move", async () => {
+    a.to("room-1").emit("state", {});          // synchrone dans le gestionnaire
+    await new Promise((r) => setTimeout(r, 5));
+    a.send("move-ok");                          // après un await
+    a.leave("room-1"); a.join("room-2");        // changements de room
+  });
+  a.receive("move", { x: 1 });
+  nsp.to("room-1").emit("tick", {});           // boucle de jeu : aucune cause
+  await new Promise((r) => setTimeout(r, 20));
+  await observer.flush();
+  const got = events();
+  const move = got.find((e) => e.k === "in")!;
+  assert.ok(move.k === "in" && typeof move.id === "number");
+  const id = move.k === "in" ? move.id : -1;
+  const by = (k: string, ev?: string) => got.find((e) => e.k === k && (ev === undefined || (e as any).ev === ev || (e as any).room === ev)) as any;
+  assert.equal(by("bcast", "state").cause, id);
+  assert.equal(by("out", "move-ok").cause, id);
+  assert.equal(by("leave", "room-1").cause, id);
+  assert.equal(by("join", "room-2").cause, id);
+  assert.equal(by("bcast", "tick").cause, undefined, "pas de cause hors d'un gestionnaire");
+  assert.equal(by("join", "room-1").cause, undefined);
+  await observer.stop();
+  assert.equal((a as any).dispatch, FakeSocket.prototype.dispatch, "stop() rend dispatch d'origine");
+});
+
+test("lien cause → effet désactivable", async () => {
+  const { nsp, observer, events } = setup({ cause: false });
+  const a = nsp.connect("A");
+  a.on("ping-me", () => a.send("pong-me"));
+  a.receive("ping-me");
+  await new Promise((r) => setImmediate(r));
+  await observer.flush();
+  assert.ok(events().every((e) => !("id" in e) && !("cause" in e)));
+  await observer.stop();
 });

@@ -20,6 +20,8 @@ const PORT = Number(process.env.PORT ?? 4700);
 const REPORT_MS = 5_000;
 let admin = process.env.ADMIN !== "0";
 let pendingTrigger: string | undefined;
+// Lien cause → effet : par type d'envoi, [total, avec cause]
+const causeStats = new Map<string, [number, number]>();
 
 const REQUIRED: Record<ObsEvent["k"], string[]> = {
   connect: ["sid"],
@@ -125,6 +127,12 @@ function ingest(batch: Batch, rawBytes: number): boolean {
     const key = "ev" in e ? `${e.k}:${e.ev}` : e.k;
     if (!samples.has(key)) samples.set(key, e);
     if (e.k === "in" || e.k === "out" || e.k === "bcast") win.payloadBytes += e.bytes;
+    if (e.k === "out" || e.k === "bcast" || e.k === "join" || e.k === "leave") {
+      const key = e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev}` : e.k;
+      const s = causeStats.get(key) ?? causeStats.set(key, [0, 0]).get(key)!;
+      s[0]++;
+      if (e.cause !== undefined) s[1]++;
+    }
     if (e.k === "bcast") {
       win.deliveries += e.n;
       totals.deliveries += e.n;
@@ -226,6 +234,9 @@ process.on("SIGINT", () => {
   console.log("\n[collecteur] un exemple de chaque type et nom d'événement reçu :");
   for (const [key, e] of [...samples].sort(([a], [b]) => a.localeCompare(b)))
     console.log(`   ${key.padEnd(16)} ${JSON.stringify(e)}`);
+  console.log("[collecteur] lien cause → effet (part des envois qui portent la cause) :");
+  for (const [key, [n, c]] of [...causeStats].sort(([a], [b]) => a.localeCompare(b)))
+    console.log(`   ${key.padEnd(16)} ${((c / n) * 100).toFixed(1).padStart(5)} %  (${n})`);
   console.log("[collecteur] totaux :", JSON.stringify({ ...totals, seqGaps }));
   process.exit(0);
 });
