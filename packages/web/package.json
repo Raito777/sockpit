@@ -1,0 +1,29 @@
+{
+  "name": "@sockpit/web",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Sockpit — page web : frise, console des messages, carte. Alimentée par de fausses données à l'étape 4.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@sockpit/protocol": "*",
+    "@tanstack/vue-virtual": "^3.13.57",
+    "uplot": "^1.6.32",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.11",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.4",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.3.14"
+  }
+}
