@@ -12,11 +12,12 @@
 
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
+import { execFileSync } from "node:child_process";
 import { hostname } from "node:os";
 import { estimateSize } from "./size.js";
-import type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TypeCounter } from "./types.js";
+import type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
 
-export type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TypeCounter } from "./types.js";
+export type { AgentMode, Batch, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "./types.js";
 
 /* ---------- Types structurels (compatibles Socket.IO 4.x) ---------- */
 
@@ -69,8 +70,9 @@ interface ServerLike {
  * - `snapshot: true` demande un instantané au prochain lot (délai minimal : minSnapshotIntervalMs) ;
  * - `detail: true` : un administrateur regarde, le module envoie chaque événement.
  *   Toute réponse sans `detail: true` (ou un échec d'envoi) ramène le module en veille.
+ * - `trigger: "raison"` déclenche un enregistrement (bouton de l'interface, API HTTP du collecteur).
  */
-export type TransportReply = void | { snapshot?: boolean; detail?: boolean };
+export type TransportReply = void | { snapshot?: boolean; detail?: boolean; trigger?: string };
 
 export interface ObserveOptions {
   /** URL du collecteur. Défaut : $VISUALIZER_URL ou http://127.0.0.1:4700/ingest */
@@ -107,6 +109,26 @@ export interface ObserveOptions {
   countersIntervalMs?: number;
   /** Nombre maximal de types d'événement comptés par fenêtre ; au-delà : "(autre)". Défaut : 200. */
   maxTypes?: number;
+  /**
+   * Tampon des dernières secondes, gardé en mémoire en veille sans rien envoyer, pour
+   * l'enregistrement déclenché par une erreur. false = désactivé.
+   * Défaut : 30 000 ms, borné à 16 Mo (estimation de l'empreinte mémoire des événements).
+   */
+  recent?: false | { ms?: number; maxBytes?: number };
+  /** Durée d'envoi du détail après un déclenchement. Défaut : 30 000 ms. */
+  recordMs?: number;
+  /** Déclenchements automatiques. */
+  triggers?: {
+    /** Exception non captée et promesse rejetée non gérée. Défaut : true. */
+    errors?: boolean;
+    /** Message plus gros que cette taille estimée (octets). Défaut : 512 Kio. false = désactivé. */
+    maxMessageBytes?: number | false;
+    /**
+     * Rafale de déconnexions anormales (délai de ping dépassé, transport fermé ou en erreur) :
+     * au moins `min` dans `windowMs`, et au moins `ratio` des joueurs. Défaut : 20 en 5 s et 10 %.
+     */
+    disconnectBurst?: false | { windowMs?: number; min?: number; ratio?: number };
+  };
 }
 
 export interface ObserverStats {
@@ -116,12 +138,20 @@ export interface ObserverStats {
   batchesFailed: number;
   buffered: number;
   mode: AgentMode;
+  /** événements gardés dans le tampon des dernières secondes, et leur empreinte estimée */
+  recent: number;
+  recentBytes: number;
+  /** enregistrements déclenchés, et déclenchements ignorés (trop nombreux pendant un enregistrement) */
+  triggers: number;
+  triggersSuppressed: number;
 }
 
 export interface Observer {
   stats(): ObserverStats;
   /** Envoie immédiatement ce qui est en tampon. */
   flush(): Promise<void>;
+  /** Déclenche un enregistrement : envoi des dernières secondes, puis du détail. */
+  trigger(reason: string, source?: TriggerSource): void;
   /** Détache le module et envoie le dernier lot. */
   stop(): Promise<void>;
 }
@@ -130,6 +160,46 @@ export interface Observer {
 
 /** Serveurs déjà observés : un second branchement renvoie le même observateur. */
 const active = new WeakMap<object, Observer>();
+
+/**
+ * Déclenche un enregistrement sur tous les serveurs observés de ce processus.
+ * Sans dépendance au module, le jeu peut aussi écrire : process.emit("sockpit:trigger", "raison").
+ */
+export function trigger(reason: string): void {
+  (process as NodeJS.EventEmitter).emit(TRIGGER_EVENT, reason);
+}
+
+/* Écouteurs de processus partagés par tous les observateurs : un seul de chaque, quel que soit
+   le nombre de serveurs (évite l'avertissement MaxListenersExceeded de Node). */
+type CrashHandler = (err: unknown, origin: string) => void;
+type TriggerHandler = (reason: string) => void;
+const crashHandlers = new Set<CrashHandler>();
+const triggerHandlers = new Set<TriggerHandler>();
+const TRIGGER_EVENT = "sockpit:trigger";
+
+function onProcessCrash(err: unknown, origin: string) {
+  for (const h of crashHandlers) h(err, origin);
+}
+function onProcessTrigger(reason: unknown) {
+  for (const h of triggerHandlers) h(String(reason));
+}
+function addProcessHandlers(crash: CrashHandler | undefined, trig: TriggerHandler): () => void {
+  // uncaughtExceptionMonitor ne change pas le comportement de Node : l'exception reste non captée
+  // et le processus s'arrête comme sans le module. Une promesse rejetée sans écouteur
+  // « unhandledRejection » du jeu y arrive aussi (origin = "unhandledRejection", Node ≥ 15).
+  // On n'écoute jamais uncaughtException ni unhandledRejection : leur seule présence change Node.
+  if (crash) {
+    if (crashHandlers.size === 0) process.on("uncaughtExceptionMonitor", onProcessCrash);
+    crashHandlers.add(crash);
+  }
+  if (triggerHandlers.size === 0) process.on(TRIGGER_EVENT as "message", onProcessTrigger);
+  triggerHandlers.add(trig);
+  return () => {
+    if (crash && crashHandlers.delete(crash) && crashHandlers.size === 0)
+      process.off("uncaughtExceptionMonitor", onProcessCrash);
+    if (triggerHandlers.delete(trig) && triggerHandlers.size === 0) process.off(TRIGGER_EVENT as "message", onProcessTrigger);
+  };
+}
 
 /** Vrai si ce serveur est déjà observé (par observe() ou par le chargement au démarrage). */
 export function isObserved(server: object): boolean {
@@ -154,6 +224,16 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const fixedDetail = options.mode === "detail";
   const countersIntervalMs = options.countersIntervalMs ?? 1_000;
   const maxTypes = options.maxTypes ?? 200;
+  const recentMs = options.recent === false ? 0 : (options.recent?.ms ?? 30_000);
+  const recentMaxBytes = options.recent === false ? 0 : (options.recent?.maxBytes ?? 16 * 1024 * 1024);
+  const recordMs = options.recordMs ?? 30_000;
+  const watchErrors = options.triggers?.errors !== false;
+  const maxMessageBytes = options.triggers?.maxMessageBytes === false ? Infinity : (options.triggers?.maxMessageBytes ?? 512 * 1024);
+  const burst = options.triggers?.disconnectBurst === false ? undefined : {
+    windowMs: options.triggers?.disconnectBurst?.windowMs ?? 5_000,
+    min: options.triggers?.disconnectBurst?.min ?? 20,
+    ratio: options.triggers?.disconnectBurst?.ratio ?? 0.1,
+  };
   const agent = { id: options.id ?? `${hostname()}:${process.pid}`, host: hostname(), pid: process.pid };
 
   const http = options.transport ? undefined : httpTransport(collectorUrl, options.headers ?? {});
@@ -167,12 +247,49 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   // Instantané réclamé (collecteur ou panne) et date du dernier instantané réclamé envoyé.
   let snapshotWanted = false;
   let lastForcedSnapshot = -Infinity;
-  const stats = { events: 0, dropped: 0, batchesSent: 0, batchesFailed: 0 };
+  const stats = { events: 0, dropped: 0, batchesSent: 0, batchesFailed: 0, triggers: 0, triggersSuppressed: 0 };
   const cleanups: (() => void)[] = [];
   const observed = new Map<string, NamespaceLike>();
 
   let stopped = false;
   let detail = fixedDetail;
+  let collectorDetail = false;
+  // Enregistrement en cours après un déclenchement : détail envoyé jusqu'à cette date.
+  let recordingUntil = 0;
+  let triggersInRecording = 0;
+
+  /* ----- Tampon des dernières secondes (veille) ----- */
+
+  let ring: ObsEvent[] = [];
+  let ringStart = 0;
+  let ringBytes = 0;
+
+  const forget = (until: number) => {
+    while (ringStart < ring.length && (ringBytes > recentMaxBytes || ring[ringStart].t < until)) {
+      ringBytes -= eventCost(ring[ringStart]);
+      ring[ringStart++] = undefined as unknown as ObsEvent;
+    }
+    // Compactage amorti : la tête du tableau est libérée par moitié.
+    if (ringStart > 1024 && ringStart * 2 > ring.length) {
+      ring = ring.slice(ringStart);
+      ringStart = 0;
+    }
+  };
+
+  const remember = (e: ObsEvent) => {
+    ring.push(e);
+    ringBytes += eventCost(e);
+    forget(e.t - recentMs);
+  };
+
+  const takeRecent = (now: number): ObsEvent[] => {
+    forget(now - recentMs);
+    const out = ringStart === 0 ? ring : ring.slice(ringStart);
+    ring = [];
+    ringStart = 0;
+    ringBytes = 0;
+    return out;
+  };
 
   /* ----- Compteurs (veille comme détail) ----- */
 
@@ -229,13 +346,93 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     if (e.k === "in") count("in", e.ev, e.bytes, 0);
     else if (e.k === "out") count("out", e.ev, e.bytes, 1);
     else if (e.k === "bcast") count("bcast", e.ev, e.bytes, e.n);
-    if (!detail) return; // veille : seuls les compteurs partent
-    if (buffer.length >= maxBuffer) {
+    if (!detail) {
+      // Veille : seuls les compteurs partent ; le détail reste quelques secondes en mémoire.
+      if (recentMs > 0) remember(e);
+    } else if (buffer.length >= maxBuffer) {
       dropped++;
       stats.dropped++;
+    } else {
+      buffer.push(e);
+    }
+    if ((e.k === "in" || e.k === "out" || e.k === "bcast") && e.bytes > maxMessageBytes) {
+      fire("anomaly", `message trop gros : ${e.k} « ${e.ev} », ${e.bytes} octets estimés`);
+    }
+  };
+
+  /* ----- Déclenchement d'un enregistrement ----- */
+
+  /**
+   * Envoie les dernières secondes gardées en mémoire, puis le détail pendant recordMs.
+   * `sync` : le processus va s'arrêter (exception non captée) ; envoi synchrone, au mieux.
+   */
+  const fire = (source: TriggerSource, reason: string, sync = false) => {
+    if (stopped) return;
+    const now = Date.now();
+    const e: ObsEvent = { k: "trigger", t: now, source, reason: clip(reason, MAX_REASON_LENGTH) };
+    if (now < recordingUntil) {
+      // Déjà en enregistrement : le déclenchement est noté, sans recommencer (nombre plafonné).
+      if (triggersInRecording++ < MAX_TRIGGERS_PER_RECORDING) push(e);
+      else stats.triggersSuppressed++;
+      if (sync) sendNowSync();
       return;
     }
-    buffer.push(e);
+    stats.triggers++;
+    triggersInRecording = 1;
+    recordingUntil = now + recordMs;
+    if (!detail) {
+      const history = takeRecent(now);
+      history.push(e);
+      buffer = history;
+      setDetail(true);
+    } else {
+      push(e);
+    }
+    if (sync) sendNowSync();
+    else void flush();
+  };
+
+  /** Envoi synchrone de tout le tampon, au moment d'un arrêt du processus. */
+  const sendNowSync = () => {
+    try {
+      const batch: Batch = {
+        v: 0, agent, seq: seq++, t: Date.now(), mode: "detail", dropped, events: buffer,
+      };
+      buffer = [];
+      dropped = 0;
+      if (options.transport) void Promise.resolve(options.transport(batch)).catch(() => {});
+      else http!.sendSync(batch);
+    } catch {
+      /* au mieux */
+    }
+  };
+
+  const onCrash: CrashHandler = (err, origin) => {
+    try {
+      // Le jeu a son propre écouteur uncaughtException : le processus continue, envoi normal.
+      const exits = process.listenerCount("uncaughtException") === 0;
+      fire(origin === "unhandledRejection" ? "rejection" : "error", describeError(err), exits);
+    } catch {
+      /* ne jamais gêner l'arrêt du processus */
+    }
+  };
+  cleanups.push(addProcessHandlers(watchErrors ? onCrash : undefined, (reason) => fire("game", reason)));
+
+  /* ----- Rafale de déconnexions anormales ----- */
+
+  let abnormal: number[] = [];
+  const onDisconnectReason = (reason: string) => {
+    if (!burst || !ABNORMAL_DISCONNECT.has(reason)) return;
+    const now = Date.now();
+    abnormal.push(now);
+    if (abnormal.length > 1 && abnormal[0] < now - burst.windowMs) abnormal = abnormal.filter((t) => t >= now - burst.windowMs);
+    if (abnormal.length < burst.min) return;
+    let players = 0;
+    for (const nsp of observed.values()) players += nsp.sockets.size;
+    if (abnormal.length < burst.ratio * (players + abnormal.length)) return;
+    const n = abnormal.length;
+    abnormal = [];
+    fire("anomaly", `rafale de déconnexions : ${n} en ${burst.windowMs / 1000} s (${reason})`);
   };
 
   /** Enveloppe un écouteur posé sur le jeu : une erreur du module ne remonte jamais au jeu. */
@@ -290,6 +487,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
       socket.on("disconnect", safe((reason: unknown) => {
         push({ k: "disconnect", t: Date.now(), ns, sid: socket.id, reason: String(reason) });
+        onDisconnectReason(String(reason));
       }));
 
       cleanups.push(() => {
@@ -421,6 +619,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   const flush = async () => {
     if (inFlight) return; // un seul envoi à la fois ; le tampon continue de se remplir
     const now = Date.now();
+    updateDetail(now);
     const countersDue = now - lastCountersSent >= countersIntervalMs;
     // L'instantané (liste des joueurs et de leurs groupes) ne part qu'en mode détail.
     const scheduled = detail && now - lastSnapshot >= snapshotIntervalMs;
@@ -429,7 +628,16 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     if (!detail && !countersDue) return; // veille : un lot par fenêtre de compteurs
     if (buffer.length === 0 && dropped === 0 && !needSnapshot && !countersDue) return;
 
-    const batch: Batch = { v: 0, agent, seq: seq++, t: now, mode: detail ? "detail" : "watch", dropped, events: buffer };
+    // Après un déclenchement, le tampon peut contenir des dizaines de milliers d'événements :
+    // envoi par morceaux pour ne pas bloquer la boucle du jeu sur un seul gros JSON.
+    let events = buffer;
+    if (buffer.length > MAX_BATCH_EVENTS) {
+      events = buffer.slice(0, MAX_BATCH_EVENTS);
+      buffer = buffer.slice(MAX_BATCH_EVENTS);
+    } else {
+      buffer = [];
+    }
+    const batch: Batch = { v: 0, agent, seq: seq++, t: now, mode: detail ? "detail" : "watch", dropped, events };
     if (countersDue) {
       batch.counters = takeCounters(now);
       lastCountersSent = now;
@@ -440,7 +648,6 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       snapshotWanted = false;
       if (forced) lastForcedSnapshot = now;
     }
-    buffer = [];
     dropped = 0;
     inFlight = true;
     try {
@@ -448,33 +655,45 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       stats.batchesSent++;
       // Collecteur redémarré ou lancé en retard : il demande l'état complet.
       if (reply && reply.snapshot) snapshotWanted = true;
-      if (!fixedDetail) setDetail(!!(reply && reply.detail));
+      collectorDetail = !!(reply && reply.detail);
+      updateDetail(Date.now());
+      if (reply && typeof reply.trigger === "string") fire("collector", reply.trigger);
     } catch {
       // Collecteur absent ou lent : le lot est perdu et compté dans le suivant.
       stats.batchesFailed++;
       dropped += batch.dropped + batch.events.length;
       stats.dropped += batch.events.length;
       snapshotWanted = true; // renvoyer un instantané dès que le collecteur revient
-      if (!fixedDetail) setDetail(false); // sans collecteur, personne ne regarde
+      collectorDetail = false; // sans collecteur, personne ne regarde
+      updateDetail(Date.now());
     } finally {
       inFlight = false;
     }
   };
 
+  const updateDetail = (now: number) => setDetail(fixedDetail || collectorDetail || now < recordingUntil);
+
   /** Passage veille ↔ détail. En entrant en détail, le collecteur a besoin de l'état complet. */
   const setDetail = (next: boolean) => {
     if (next === detail) return;
     detail = next;
+    // En revenant en veille, ce qui reste en tampon (fin d'un enregistrement) part au lot suivant.
     if (next) snapshotWanted = true;
-    else buffer = []; // retour en veille : le détail non envoyé n'a plus de destinataire
   };
 
   const timer = setInterval(() => void flush(), flushIntervalMs);
   timer.unref();
 
   const observer: Observer = {
-    stats: () => ({ ...stats, buffered: buffer.length, mode: detail ? "detail" : "watch" }),
+    stats: () => ({
+      ...stats,
+      buffered: buffer.length,
+      mode: detail ? "detail" : "watch",
+      recent: ring.length - ringStart,
+      recentBytes: ringBytes,
+    }),
     flush,
+    trigger: (reason, source = "game") => fire(source, reason),
     async stop() {
       active.delete(server);
       clearInterval(timer);
@@ -534,7 +753,23 @@ function httpTransport(url: string, headers: Record<string, string>) {
       req.end(body);
     });
 
-  return { send, close: () => agent.destroy() };
+  /**
+   * Envoi synchrone, réservé à l'arrêt du processus sur une exception non captée : un envoi
+   * asynchrone n'aurait pas le temps d'aboutir. Un petit processus Node fait la requête ;
+   * l'arrêt du jeu est retardé d'au plus SYNC_TIMEOUT_MS. NODE_OPTIONS est vidé pour que
+   * l'enfant ne charge pas le module à son tour.
+   */
+  const sendSync = (batch: Batch) => {
+    execFileSync(process.execPath, ["-e", SYNC_SENDER, url, JSON.stringify(headers)], {
+      input: JSON.stringify(batch),
+      timeout: SYNC_TIMEOUT_MS,
+      stdio: ["pipe", "ignore", "ignore"],
+      env: { ...process.env, NODE_OPTIONS: "" },
+      windowsHide: true,
+    });
+  };
+
+  return { send, sendSync, close: () => agent.destroy() };
 }
 
 /* ---------- Utilitaires ---------- */
@@ -543,6 +778,47 @@ function httpTransport(url: string, headers: Record<string, string>) {
 const OTHER = "(autre)";
 /** Longueur maximale d'un nom d'événement (il vient du client). */
 const MAX_EV_LENGTH = 100;
+
+/** Lots plus gros envoyés en plusieurs fois (après un déclenchement). */
+const MAX_BATCH_EVENTS = 5_000;
+const MAX_REASON_LENGTH = 200;
+const MAX_TRIGGERS_PER_RECORDING = 100;
+const SYNC_TIMEOUT_MS = 2_000;
+/** Raisons de déconnexion de Socket.IO qui ne viennent ni du client ni du serveur volontairement. */
+const ABNORMAL_DISCONNECT = new Set(["ping timeout", "transport close", "transport error", "parse error"]);
+
+/** Script du processus enfant de l'envoi synchrone : lit le lot sur l'entrée standard et le poste. */
+const SYNC_SENDER = `
+const [url, headers] = process.argv.slice(1);
+const chunks = [];
+process.stdin.on("data", (c) => chunks.push(c));
+process.stdin.on("end", () => {
+  const body = Buffer.concat(chunks);
+  const target = new URL(url);
+  const lib = require(target.protocol === "https:" ? "node:https" : "node:http");
+  const req = lib.request(target, { method: "POST", headers: { "content-type": "application/json", "content-length": body.length, ...JSON.parse(headers) } },
+    (res) => { res.resume(); res.on("end", () => process.exit(0)); });
+  req.on("error", () => process.exit(1));
+  req.end(body);
+});`;
+
+/**
+ * Empreinte mémoire estimée d'un événement (objet, chaînes), pour borner le tampon en octets.
+ * Calée au banc d'essai : ~12 Mo de tas pour 63 000 événements (≈ 200 octets chacun).
+ */
+function eventCost(e: ObsEvent): number {
+  return e.k === "bcast" ? 220 + (e.rooms.length + e.except.length) * 40 : 180;
+}
+
+function clip(s: string, max: number): string {
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+/** Nom et message d'une erreur ; jamais la valeur d'un rejet qui n'est pas une erreur (données possibles). */
+function describeError(err: unknown): string {
+  if (err instanceof Error) return `${err.name}: ${err.message}`;
+  return `valeur rejetée (${err === null ? "null" : typeof err})`;
+}
 
 function evName(event: unknown): string {
   const s = String(event);

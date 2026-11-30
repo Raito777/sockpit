@@ -435,3 +435,104 @@ test("nombre de types plafonné, noms d'événement tronqués", async () => {
   assert.ok(types.every((t) => t.ev.length <= 100));
   await observer.stop();
 });
+
+/* ---------- Tampon des dernières secondes et déclencheurs (étape 3, bloc C) ---------- */
+
+test("veille : le tampon garde les dernières secondes, borné en durée et en octets", async () => {
+  const { nsp, observer } = setupAuto(() => undefined, { recent: { ms: 50 } });
+  const a = nsp.connect("A");
+  for (let i = 0; i < 10; i++) a.receive("move");
+  assert.equal(observer.stats().recent, 11);
+  await new Promise((r) => setTimeout(r, 70));
+  a.receive("move");
+  assert.equal(observer.stats().recent, 1, "les événements de plus de 50 ms sont oubliés");
+  await observer.stop();
+
+  const small = setupAuto(() => undefined, { recent: { maxBytes: 1_200 } });
+  const b = small.nsp.connect("B");
+  for (let i = 0; i < 100; i++) b.receive("move");
+  assert.ok(small.observer.stats().recentBytes <= 1_200);
+  assert.equal(small.observer.stats().recent, 6, "~180 octets estimés par événement");
+  await small.observer.stop();
+});
+
+test("déclenchement : tampon envoyé puis détail pendant recordMs, puis retour en veille", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined, { recordMs: 60 });
+  const a = nsp.connect("A");
+  a.receive("move");
+  observer.trigger("test");
+  await observer.flush();
+  const first = batches.find((b) => b.events.length)!;
+  assert.equal(first.mode, "detail");
+  assert.deepEqual(first.events.map((e) => e.k), ["connect", "in", "trigger"]);
+  assert.ok(first.snapshot, "état complet avec le tampon");
+  a.receive("move"); await observer.flush();
+  assert.deepEqual(batches.at(-1)!.events.map((e) => e.k), ["in"], "détail pendant l'enregistrement");
+  await new Promise((r) => setTimeout(r, 80));
+  a.receive("move"); await observer.flush();
+  assert.equal(batches.at(-1)!.mode, "watch");
+  assert.equal(observer.stats().triggers, 1);
+  await observer.stop();
+});
+
+test("déclenchements répétés pendant un enregistrement : notés sans recommencer, nombre plafonné", async () => {
+  const { observer, batches } = setupAuto(() => undefined);
+  for (let i = 0; i < 150; i++) observer.trigger(`t${i}`);
+  await new Promise((r) => setImmediate(r)); // fin de l'envoi lancé par le premier déclenchement
+  await observer.flush();
+  const triggers = batches.flatMap((b) => b.events).filter((e) => e.k === "trigger");
+  assert.equal(triggers.length, 100);
+  assert.deepEqual([observer.stats().triggers, observer.stats().triggersSuppressed], [1, 50]);
+  await observer.stop();
+});
+
+test("tampon volumineux envoyé par morceaux de 5 000 événements", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined);
+  const a = nsp.connect("A");
+  for (let i = 0; i < 12_000; i++) a.receive("move");
+  observer.trigger("gros tampon");
+  for (let i = 0; i < 4; i++) await observer.flush();
+  const sizes = batches.map((b) => b.events.length).filter(Boolean);
+  assert.deepEqual(sizes, [5_000, 5_000, 2_002]);
+  await observer.stop();
+});
+
+test("anomalies : message trop gros, rafale de déconnexions anormales", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined, { triggers: { maxMessageBytes: 1_000, disconnectBurst: { min: 3, ratio: 0.5 } } });
+  const a = nsp.connect("A");
+  a.receive("upload", "x".repeat(2_000));
+  await observer.flush();
+  let reasons = batches.flatMap((b) => b.events).filter((e) => e.k === "trigger").map((e) => e.k === "trigger" && e.reason);
+  assert.match(String(reasons[0]), /message trop gros : in « upload »/);
+  await observer.stop();
+
+  const b = setupAuto(() => undefined, { recordMs: 0, triggers: { disconnectBurst: { min: 3, ratio: 0.5 } } });
+  const sockets = ["P1", "P2", "P3", "P4"].map((id) => b.nsp.connect(id));
+  sockets[0].emit("disconnect", "client namespace disconnect"); // volontaire : ignorée
+  for (const s of sockets.slice(1)) { b.nsp.sockets.delete(s.id); s.emit("disconnect", "ping timeout"); }
+  await b.observer.flush();
+  reasons = b.batches.flatMap((x) => x.events).filter((e) => e.k === "trigger").map((e) => e.k === "trigger" && e.reason);
+  assert.match(String(reasons[0]), /rafale de déconnexions : 3 en 5 s \(ping timeout\)/);
+  await b.observer.stop();
+});
+
+test("le collecteur peut déclencher un enregistrement par sa réponse", async () => {
+  let ask: string | undefined = "bouton";
+  const { observer, batches } = setupAuto(() => { const r = ask ? { trigger: ask } : undefined; ask = undefined; return r as any; });
+  await observer.flush();
+  await observer.flush();
+  const t = batches.flatMap((b) => b.events).find((e) => e.k === "trigger");
+  assert.deepEqual(t && t.k === "trigger" && [t.source, t.reason], ["collector", "bouton"]);
+  await observer.stop();
+});
+
+test("trigger() exporté atteint tous les serveurs observés", async () => {
+  const { trigger } = await import("../src/agent/index.js");
+  const one = setupAuto(() => undefined);
+  const two = setupAuto(() => undefined);
+  trigger("depuis le jeu");
+  await one.observer.flush(); await two.observer.flush();
+  for (const x of [one, two]) assert.equal(x.observer.stats().triggers, 1);
+  await one.observer.stop(); await two.observer.stop();
+  assert.ok(process.listenerCount("uncaughtExceptionMonitor") <= 1, "un seul écouteur partagé");
+});

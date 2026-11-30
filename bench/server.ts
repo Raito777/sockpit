@@ -34,6 +34,8 @@ const observer = OBSERVE
       size: SIZE,
       // MODE=detail : détail toujours envoyé ; sinon veille jusqu'à ce que le collecteur le demande.
       mode: process.env.MODE === "detail" ? "detail" : "auto",
+      // RECENT=0 : sans tampon des dernières secondes (pour mesurer son coût).
+      ...(process.env.RECENT === "0" ? { recent: false as const } : {}),
       ...(NO_COLLECTOR ? { transport: (batch) => void JSON.stringify(batch) } : {}),
     })
   : undefined;
@@ -96,8 +98,9 @@ setInterval(() => {
     `[serveur ${PLAIN ? "sans code, register" : OBSERVE ? (SIZE === "off" ? "module sans taille" : "avec module") : "SANS module"}] joueurs=${io.engine.clientsCount}` +
       ` | CPU=${cpuPct.toFixed(1)} % | boucle occupée=${(elu.utilization * 100).toFixed(1)} %` +
       ` | boucle p50=${ms(loop.percentile(50))} ms p99=${ms(loop.percentile(99))} ms max=${ms(loop.max)} ms` +
-      ` | mémoire=${(process.memoryUsage().rss / 1048576).toFixed(0)} Mo` +
-      (s ? ` | module ${s.mode}: événements=${s.events} perdus=${s.dropped} lots ok=${s.batchesSent} échecs=${s.batchesFailed} tampon=${s.buffered}` : ""),
+      ` | mémoire=${(process.memoryUsage().rss / 1048576).toFixed(0)} Mo (tas ${(process.memoryUsage().heapUsed / 1048576).toFixed(0)} Mo)` +
+      (s ? ` | module ${s.mode}: événements=${s.events} perdus=${s.dropped} lots ok=${s.batchesSent} échecs=${s.batchesFailed} tampon=${s.buffered}` +
+          ` dernières secondes=${s.recent} (${(s.recentBytes / 1048576).toFixed(1)} Mo estimés) déclenchements=${s.triggers}` : ""),
   );
   loop.reset();
 }, 5_000);

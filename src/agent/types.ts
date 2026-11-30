@@ -26,7 +26,22 @@ export type ObsEvent =
       bytes: number;
       /** nombre de destinataires sur ce serveur */
       n: number;
-    };
+    }
+
+  /**
+   * Déclenchement d'un enregistrement : le module envoie les dernières secondes gardées en mémoire
+   * (événements antérieurs à celui-ci), puis le détail pendant la durée d'enregistrement.
+   * Pas de namespace : le déclenchement concerne tout le serveur.
+   */
+  | { k: "trigger"; t: number; source: TriggerSource; reason: string };
+
+/**
+ * Origine d'un déclenchement :
+ * "error" exception non captée, "rejection" promesse rejetée non gérée,
+ * "game" appel du jeu (sockpit.trigger), "anomaly" anomalie réseau détectée par le module,
+ * "collector" demande du collecteur (bouton de l'interface, API HTTP).
+ */
+export type TriggerSource = "error" | "rejection" | "game" | "anomaly" | "collector";
 
 export type ObsEventKind = ObsEvent["k"];
 

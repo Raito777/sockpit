@@ -10,6 +10,7 @@
  * (compteurs seulement).
  *   ADMIN=0 npm run bench:collector  démarrer sans administrateur (défaut : ADMIN=1)
  *   POST http://127.0.0.1:4700/admin?on=1 (ou on=0) pendant la mesure
+ *   POST http://127.0.0.1:4700/trigger?reason=… déclenche un enregistrement (réponse au lot suivant)
  */
 
 import { createServer } from "node:http";
@@ -18,6 +19,7 @@ import type { Batch, Counters, ObsEvent } from "../src/agent/types.js";
 const PORT = Number(process.env.PORT ?? 4700);
 const REPORT_MS = 5_000;
 let admin = process.env.ADMIN !== "0";
+let pendingTrigger: string | undefined;
 
 const REQUIRED: Record<ObsEvent["k"], string[]> = {
   connect: ["sid"],
@@ -27,6 +29,7 @@ const REQUIRED: Record<ObsEvent["k"], string[]> = {
   in: ["sid", "ev", "bytes"],
   out: ["sid", "ev", "bytes"],
   bcast: ["from", "rooms", "except", "ev", "bytes", "n"],
+  trigger: ["source", "reason"],
 };
 
 // État reconstruit : sid → rooms
@@ -76,7 +79,8 @@ function apply(e: ObsEvent) {
 
 function validate(e: any): boolean {
   if (!e || typeof e.k !== "string" || !(e.k in REQUIRED)) return false;
-  if (typeof e.t !== "number" || typeof e.ns !== "string") return false;
+  if (typeof e.t !== "number") return false;
+  if (e.k !== "trigger" && typeof e.ns !== "string") return false;
   return REQUIRED[e.k as ObsEvent["k"]].every((f) => e[f] !== undefined);
 }
 
@@ -113,6 +117,11 @@ function ingest(batch: Batch, rawBytes: number): boolean {
     }
     totals.events++;
     win.byKind[e.k] = (win.byKind[e.k] ?? 0) + 1;
+    if (e.k === "trigger") {
+      const history = batch.events.filter((x) => x.t < e.t).length;
+      // Le tampon arrive par morceaux de 5 000 : le déclenchement est dans le dernier.
+      console.log(`[collecteur] DÉCLENCHEMENT ${e.source} : ${e.reason} (${history} événements antérieurs dans ce lot, le dernier des morceaux du tampon)`);
+    }
     const key = "ev" in e ? `${e.k}:${e.ev}` : e.k;
     if (!samples.has(key)) samples.set(key, e);
     if (e.k === "in" || e.k === "out" || e.k === "bcast") win.payloadBytes += e.bytes;
@@ -165,7 +174,12 @@ const server = createServer((req, res) => {
       const raw = Buffer.concat(chunks);
       try {
         const wantSnapshot = ingest(JSON.parse(raw.toString("utf8")) as Batch, raw.length);
-        const reply = { ...(wantSnapshot ? { snapshot: true } : {}), ...(admin ? { detail: true } : {}) };
+        const reply = {
+          ...(wantSnapshot ? { snapshot: true } : {}),
+          ...(admin ? { detail: true } : {}),
+          ...(pendingTrigger !== undefined ? { trigger: pendingTrigger } : {}),
+        };
+        pendingTrigger = undefined;
         if (Object.keys(reply).length) {
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(reply));
         } else {
@@ -180,6 +194,11 @@ const server = createServer((req, res) => {
   if (req.method === "POST" && req.url?.startsWith("/admin")) {
     admin = new URL(req.url, "http://x").searchParams.get("on") !== "0";
     console.log(`[collecteur] administrateur ${admin ? "connecté : détail demandé" : "parti : veille"}`);
+    res.writeHead(204).end();
+    return;
+  }
+  if (req.method === "POST" && req.url?.startsWith("/trigger")) {
+    pendingTrigger = new URL(req.url, "http://x").searchParams.get("reason") ?? "bouton";
     res.writeHead(204).end();
     return;
   }
