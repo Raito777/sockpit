@@ -2,7 +2,7 @@
 
 Prototype. Un module (`@sockpit/agent`) qui observe le serveur Socket.IO d'un jeu **sans aucune ligne dans son code** (chargé au démarrage de Node), et un banc d'essai pour vérifier ce qu'il capte et ce qu'il coûte.
 
-Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**. Joueurs anonymes, noms des groupes (rooms) anonymisés par défaut. Le format (v1, proposé) est décrit dans `docs/format-v1.md` et `src/agent/types.ts`.
+Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**. Joueurs anonymes, noms des groupes (rooms) anonymisés par défaut. Le format (v1, figé le 30 novembre 2026) est décrit dans `docs/format-v1.md` et `src/agent/types.ts`.
 
 Trois régimes :
 

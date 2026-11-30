@@ -1,6 +1,7 @@
 /**
- * Format d'événement v1 (proposé, à valider) : le contrat entre le module (agent), le collecteur
- * et la page. Description complète : docs/format-v1.md.
+ * Format d'événement v1 (figé le 30 novembre 2026) : le contrat entre le module (agent), le collecteur
+ * et la page. Description complète : docs/format-v1.md. Ne change plus que par ajout de champs
+ * facultatifs ; toute autre modification demande un format v2.
  *
  * Commun à tout WebSocket : chaque « source » (Socket.IO aujourd'hui, ws, uWebSockets.js,
  * Colyseus plus tard) traduit ses notions dans ce format. Le collecteur et la page ne connaissent

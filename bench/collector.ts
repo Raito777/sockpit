@@ -164,7 +164,8 @@ function report() {
   const c = win.lastCounters;
   const watch = c
     ? ` | compteurs: joueurs=${c.players} groupes=${c.groups} types=${c.types.length} messages=${rate(win.counted)}/s` +
-      (c.wire ? ` | réseau: files en attente=${c.wire.delayed} attente max=${c.wire.maxWaitMs} ms jamais écrits=${c.wire.unsent}` : "")
+      (c.wire ? ` | réseau: files en attente=${c.wire.delayed} attente max=${c.wire.maxWaitMs} ms jamais écrits=${c.wire.unsent}` : "") +
+      (c.load ? ` | coût module estimé=${c.load.cpu} %${c.load.shed ? ` coupé=${c.load.shed.join(",")}` : ""}` : "")
     : "";
   const kinds = Object.entries(win.byKind)
     .map(([k, n]) => `${k}=${rate(n)}/s`)

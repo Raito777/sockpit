@@ -12,6 +12,7 @@
  *   SOCKPIT_ID             identifiant de ce serveur (défaut : nom de la machine:pid)
  *   SOCKPIT_MODE           "auto" (défaut : veille jusqu'à ce que le collecteur demande le détail) ou "detail"
  *   SOCKPIT_GROUP_NAMES    "clear" pour envoyer les noms des groupes (rooms) en clair (défaut : anonymisés)
+ *   SOCKPIT_MAX_CPU        plafond de coût du module en % d'un cœur (défaut : 3) ; "off" = pas de plafond
  *   SOCKPIT_QUIET=1        pas de message au démarrage
  *
  * Fonctionne que le jeu utilise import ou require : dans les deux cas, Socket.IO est chargé par
@@ -34,6 +35,7 @@ function install(collectorUrl: string) {
     ...(env.SOCKPIT_LABEL ? { label: pathReader(env.SOCKPIT_LABEL) } : {}),
     ...(env.SOCKPIT_MODE === "detail" ? { mode: "detail" as const } : {}),
     ...(env.SOCKPIT_GROUP_NAMES === "clear" ? { groupNames: "clear" as const } : {}),
+    ...parseBudget(env.SOCKPIT_MAX_CPU),
   };
 
   const loader = Module as unknown as { _load: (...args: unknown[]) => unknown };
@@ -89,6 +91,14 @@ function install(collectorUrl: string) {
       console.warn("[sockpit] branchement impossible, le jeu continue sans observation :", err);
     }
   }
+}
+
+/** "3" → plafond à 3 % d'un cœur ; "off" → pas de plafond ; absent ou illisible → défaut du module. */
+function parseBudget(value: string | undefined): Pick<ObserveOptions, "budget"> {
+  if (!value) return {};
+  if (value.trim() === "off") return { budget: false };
+  const pct = Number(value.replace(",", "."));
+  return pct > 0 ? { budget: { maxCpu: pct / 100 } } : {};
 }
 
 function parseNamespaces(value: string | undefined): ObserveOptions["namespaces"] {
