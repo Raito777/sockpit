@@ -18,8 +18,10 @@ COPY packages/web/package.json packages/web/
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages packages
-RUN npm run build -w @sockpit/protocol -w @sockpit/collector -w @sockpit/web \
- && npm prune --omit=dev --no-audit --no-fund
+RUN npm run build -w @sockpit/protocol -w @sockpit/collector -w @sockpit/web
+# Dépendances d'exécution du collecteur seulement (npm prune garde celles de développement
+# des espaces de travail).
+RUN rm -rf node_modules && npm ci --omit=dev -w @sockpit/collector --no-audit --no-fund
 
 FROM node:24-slim
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4700
