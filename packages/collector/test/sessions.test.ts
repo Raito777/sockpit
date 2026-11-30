@@ -1,0 +1,119 @@
+/** Sessions enregistrées : figer, enregistrer et arrêter, déclenchement, relecture, conservation, persistance. */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Batch, ObsEvent } from "@sockpit/protocol";
+import { createCollector, type CollectorOptions } from "../src/collector.js";
+import { SessionStore, type SessionInfo } from "../src/sessions.js";
+
+const agent = { id: "jeu:1", host: "jeu", pid: 1, lib: "socket.io" };
+let seq = 0;
+const batch = (events: ObsEvent[] = []): Batch => ({ v: 1, agent, seq: seq++, t: Date.now(), mode: "detail", dropped: 0, events });
+const move = (): ObsEvent => ({ k: "in", t: Date.now(), ns: "/", sid: "A", ev: "move", bytes: 10 });
+
+async function start(opts: CollectorOptions = {}) {
+  seq = 0;
+  const c = await createCollector({ liveIntervalMs: 20, ...opts });
+  const post = (b: Batch) => c.app.inject({ method: "POST", url: "/ingest", payload: b });
+  const api = async (method: "GET" | "POST" | "DELETE", url: string) => c.app.inject({ method, url });
+  return { c, post, api };
+}
+
+test("figer la boîte noire : une session terminée avec les lots des dernières secondes", async () => {
+  const { c, post, api } = await start();
+  try {
+    assert.equal((await api("POST", "/api/sessions/freeze")).statusCode, 409, "boîte noire vide");
+    for (let i = 0; i < 5; i++) await post(batch([move(), move()]));
+    const res = await api("POST", "/api/sessions/freeze?name=" + encodeURIComponent("lag au lobby"));
+    const s = res.json() as SessionInfo;
+    assert.equal(s.kind, "freeze");
+    assert.equal(s.name, "lag au lobby");
+    assert.equal(s.batches, 5);
+    assert.equal(s.events, 10);
+    assert.ok(s.endedAt);
+    const full = (await api("GET", `/api/sessions/${s.id}`)).json() as { session: SessionInfo; batches: Batch[] };
+    assert.deepEqual(full.batches.map((b) => b.seq), [0, 1, 2, 3, 4], "lots intacts, dans l'ordre");
+    assert.equal(full.batches[0].events[0].k, "in");
+  } finally {
+    await c.close();
+  }
+});
+
+test("enregistrer puis arrêter ; arrêt automatique à la durée maximale", async () => {
+  const { c, post, api } = await start({ maxRecordMs: 150 });
+  try {
+    await post(batch([move()])); // avant : pas dans la session
+    const s = (await api("POST", "/api/sessions/record")).json() as SessionInfo;
+    assert.equal(s.endedAt, null);
+    await post(batch([move()]));
+    await post(batch([move(), move()]));
+    const stopped = (await api("POST", `/api/sessions/${s.id}/stop`)).json() as SessionInfo;
+    assert.equal(stopped.events, 3);
+    assert.ok(stopped.endedAt);
+    await post(batch([move()]));
+    assert.equal(c.sessions.get(s.id)!.events, 3, "rien après l'arrêt");
+    assert.equal((await api("POST", `/api/sessions/${s.id}/stop`)).statusCode, 409);
+
+    const auto = (await api("POST", "/api/sessions/record")).json() as SessionInfo;
+    await sleep(1_300);
+    assert.ok(c.sessions.get(auto.id)!.endedAt, "arrêtée seule après la durée maximale");
+  } finally {
+    await c.close();
+  }
+});
+
+test("déclenchement du module : 30 s avant (boîte noire) et 30 s après, une seule session si ça se répète", async () => {
+  const { c, post } = await start({ triggerBeforeMs: 5_000, triggerAfterMs: 200 });
+  try {
+    await post(batch([move()]));
+    await post(batch([move(), { k: "trigger", t: Date.now(), source: "error", reason: "TypeError: x is undefined" }]));
+    await post(batch([move()]));
+    await post(batch([{ k: "trigger", t: Date.now(), source: "game", reason: "encore" }]));
+    const list = c.sessions.list();
+    assert.equal(list.length, 1, "un déclenchement pendant l'enregistrement le prolonge");
+    assert.equal(list[0].kind, "trigger");
+    assert.equal(list[0].reason, "error: TypeError: x is undefined");
+    await sleep(1_300);
+    await post(batch([move()]));
+    const s = c.sessions.get(list[0].id)!;
+    assert.ok(s.endedAt);
+    assert.equal(s.batches, 4, "le lot d'avant, celui du déclenchement, et les deux suivants");
+  } finally {
+    await c.close();
+  }
+});
+
+test("suppression, conservation bornée, et persistance après redémarrage", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sockpit-db-"));
+  const dataPath = join(dir, "sockpit.db");
+  const first = await start({ dataPath });
+  await first.post(batch([move()]));
+  const a = (await first.api("POST", "/api/sessions/freeze")).json() as SessionInfo;
+  const b = (await first.api("POST", "/api/sessions/freeze")).json() as SessionInfo;
+  const open = (await first.api("POST", "/api/sessions/record")).json() as SessionInfo;
+  assert.equal((await first.api("DELETE", `/api/sessions/${a.id}`)).statusCode, 200);
+  assert.equal((await first.api("DELETE", `/api/sessions/${a.id}`)).statusCode, 404);
+  await first.c.close();
+
+  const second = await start({ dataPath });
+  try {
+    const ids = second.c.sessions.list().map((s) => s.id);
+    assert.deepEqual(ids, [open.id, b.id], "sessions retrouvées après redémarrage");
+    assert.ok(second.c.sessions.get(open.id)!.endedAt, "l'enregistrement interrompu est clos");
+    const full = (await second.api("GET", `/api/sessions/${b.id}`)).json() as { batches: Batch[] };
+    assert.equal(full.batches.length, 1);
+  } finally {
+    await second.c.close();
+  }
+
+  const store = new SessionStore(":memory:");
+  for (let i = 0; i < 5; i++) store.finish(store.create("", "freeze", i, null).id, 1_000 + i);
+  assert.equal(store.prune(1_002, 10), 2, "trop anciennes");
+  assert.equal(store.prune(0, 2), 1, "au-delà du nombre maximal");
+  assert.deepEqual(store.list().map((s) => s.endedAt), [1_004, 1_003]);
+  store.close();
+});

@@ -3,3 +3,5 @@ dist
 prof
 out/
 prof/
+data/
+packages/collector/data/

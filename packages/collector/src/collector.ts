@@ -8,6 +8,8 @@
  * - `GET /live` (WebSocket) : la page reçoit les dernières secondes, puis les lots en direct,
  *   regroupés toutes les 100 ms. Tant qu'une page est ouverte, le module envoie le détail.
  * - `POST /api/trigger`, `GET /api/state` : bouton « enregistrer » et état pour la page.
+ * - Sessions enregistrées en SQLite (`/api/sessions…`) : figer la boîte noire, enregistrer jusqu'à
+ *   l'arrêt, ou automatiquement autour de chaque déclenchement du module (30 s avant, 30 s après).
  * - La page compilée (packages/web/dist) est servie à la racine.
  *
  * Ne connaît que les notions génériques du format (espace, client, groupe) : rien de Socket.IO.
@@ -22,6 +24,7 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import Type from "typebox";
 import { BatchSchema, MAX_REASON_LENGTH, type Batch, type CollectorReply } from "@sockpit/protocol";
 import type { AgentSummary, LiveMessage } from "./live.js";
+import { SessionStore, type SessionKind } from "./sessions.js";
 
 export interface CollectorOptions {
   /** jeton attendu dans `Authorization: Bearer …` sur /ingest ; absent = pas de vérification */
@@ -42,6 +45,16 @@ export interface CollectorOptions {
   logger?: boolean;
   /** au-delà de ce volume en attente vers une page (octets), les lots sont sautés. Défaut : 8 Mio. */
   maxPending?: number;
+  /** fichier SQLite des sessions. Défaut : ":memory:" (perdues à l'arrêt). */
+  dataPath?: string;
+  /** durée maximale d'un enregistrement. Défaut : 10 minutes. */
+  maxRecordMs?: number;
+  /** enregistrement sur déclenchement : avant et après le `trigger`. Défaut : 30 s et 30 s. */
+  triggerBeforeMs?: number;
+  triggerAfterMs?: number;
+  /** conservation des sessions terminées. Défaut : 30 jours et 500 sessions. */
+  retentionMs?: number;
+  maxSessions?: number;
 }
 
 interface Stored {
@@ -54,6 +67,7 @@ export interface Collector {
   /** pages ouvertes */
   viewers(): number;
   stats(): { agents: AgentSummary[]; stored: number; storedEvents: number; viewers: number; rejected: number };
+  sessions: SessionStore;
   close(): Promise<void>;
 }
 
@@ -67,6 +81,12 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   const liveIntervalMs = options.liveIntervalMs ?? 100;
   const maxPending = options.maxPending ?? 8 * 1024 * 1024;
   const token = options.token ? Buffer.from(`Bearer ${options.token}`) : undefined;
+  const maxRecordMs = options.maxRecordMs ?? 10 * 60_000;
+  const triggerBeforeMs = options.triggerBeforeMs ?? 30_000;
+  const triggerAfterMs = options.triggerAfterMs ?? 30_000;
+  const retentionMs = options.retentionMs ?? 30 * 24 * 3600_000;
+  const maxSessions = options.maxSessions ?? 500;
+  const store = new SessionStore(options.dataPath ?? ":memory:");
 
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: options.bodyLimit ?? 16 * 1024 * 1024 }).withTypeProvider<TypeBoxTypeProvider>();
 
@@ -140,6 +160,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     storedEvents += batch.events.length;
     evict(now);
     if (sockets.size > 0) outbox.push(batch);
+    record(batch, now);
 
     const res: CollectorReply = {};
     if (sockets.size > 0) res.detail = true;
@@ -151,6 +172,116 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       pendingTrigger.delete(batch.agent.id);
     }
     return res;
+  });
+
+  /* ----- Sessions ----- */
+
+  /** enregistrements en cours : id → fin prévue, et genre */
+  const active = new Map<number, { until: number; kind: SessionKind; startedAt: number }>();
+
+  const announce = () => {
+    if (sockets.size === 0) return;
+    const text = JSON.stringify({ type: "sessions", t: Date.now(), sessions: store.list() } satisfies LiveMessage);
+    for (const s of sockets) s.send(text);
+  };
+
+  const finish = (id: number, at: number) => {
+    active.delete(id);
+    store.finish(id, at);
+    announce();
+  };
+
+  /** Copie de la boîte noire depuis `from` (heure de réception). */
+  const copyBlackBox = (id: number, from: number) => {
+    const items: Stored[] = [];
+    for (let i = head; i < blackBox.length; i++) if (blackBox[i].at >= from) items.push(blackBox[i]);
+    store.appendMany(id, items);
+  };
+
+  /** Chaque lot reçu : ajouté aux enregistrements en cours ; un `trigger` en démarre un. */
+  function record(batch: Batch, now: number) {
+    for (const [id, r] of active) {
+      if (now > r.until) finish(id, r.until);
+      else store.append(id, batch, now);
+    }
+    const trig = batch.events.find((e) => e.k === "trigger");
+    if (!trig || trig.k !== "trigger") return;
+    const reason = `${trig.source}: ${trig.reason}`;
+    for (const [, r] of active) {
+      if (r.kind !== "trigger") continue;
+      // Déjà en cours : on prolonge (dans la limite de durée), sans nouvelle session.
+      r.until = Math.min(Math.max(r.until, now + triggerAfterMs), r.startedAt + maxRecordMs);
+      return;
+    }
+    const from = now - triggerBeforeMs;
+    const s = store.create("", "trigger", Math.min(from, trig.t - triggerBeforeMs), now + triggerAfterMs, reason);
+    active.set(s.id, { until: now + triggerAfterMs, kind: "trigger", startedAt: now });
+    // Le lot courant est déjà dans la boîte noire : la copie l'inclut.
+    copyBlackBox(s.id, from);
+    announce();
+  }
+
+  // Fin des enregistrements quand plus aucun lot n'arrive (jeu arrêté après une erreur).
+  const sessionTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [id, r] of active) if (now > r.until) finish(id, r.until);
+  }, 1_000);
+  sessionTimer.unref();
+  const pruneSessions = () => store.prune(Date.now() - retentionMs, maxSessions);
+  pruneSessions();
+  const pruneTimer = setInterval(pruneSessions, 3600_000);
+  pruneTimer.unref();
+
+  const Name = Type.Optional(Type.String({ maxLength: 100 }));
+  const Id = Type.Object({ id: Type.Integer({ minimum: 1 }) });
+
+  app.get("/api/sessions", async () => store.list());
+
+  app.get("/api/sessions/:id", { schema: { params: Id } }, async (req, reply) => {
+    const id = (req.params as { id: number }).id;
+    const session = store.get(id);
+    if (!session) return reply.code(404).send({ error: "session inconnue" });
+    // Lots gardés en JSON : assemblés sans les relire.
+    const body = `{"session":${JSON.stringify(session)},"batches":[${store.bodies(id).join(",")}]}`;
+    return reply.type("application/json").send(body);
+  });
+
+  app.post("/api/sessions/freeze", {
+    schema: { querystring: Type.Object({ name: Name, seconds: Type.Optional(Type.Integer({ minimum: 1 })) }) },
+  }, async (req, reply) => {
+    const q = req.query as { name?: string; seconds?: number };
+    const now = Date.now();
+    const from = now - Math.min((q.seconds ?? Infinity) * 1000, blackBoxMs);
+    const first = blackBox.slice(head).find((s) => s.at >= from);
+    if (!first) return reply.code(409).send({ error: "boîte noire vide" });
+    const s = store.create(q.name ?? "", "freeze", Math.min(...first.batch.events.map((e) => e.t), first.at), null);
+    copyBlackBox(s.id, from);
+    store.finish(s.id, now);
+    announce();
+    return store.get(s.id);
+  });
+
+  app.post("/api/sessions/record", { schema: { querystring: Type.Object({ name: Name }) } }, async (req) => {
+    const now = Date.now();
+    const s = store.create((req.query as { name?: string }).name ?? "", "manual", now, now + maxRecordMs);
+    active.set(s.id, { until: now + maxRecordMs, kind: "manual", startedAt: now });
+    announce();
+    return s;
+  });
+
+  app.post("/api/sessions/:id/stop", { schema: { params: Id } }, async (req, reply) => {
+    const id = (req.params as { id: number }).id;
+    if (!active.has(id)) return reply.code(409).send({ error: "pas d'enregistrement en cours pour cette session" });
+    finish(id, Date.now());
+    return store.get(id);
+  });
+
+  app.delete("/api/sessions/:id", { schema: { params: Id } }, async (req, reply) => {
+    const id = (req.params as { id: number }).id;
+    active.delete(id);
+    if (!store.delete(id)) return reply.code(404).send({ error: "session inconnue" });
+    announce();
+    return { deleted: id };
   });
 
   /* ----- API pour la page ----- */
@@ -172,7 +303,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const live = socket as unknown as LiveSocket;
     live.skipped = 0;
     sockets.add(live);
-    const hello: LiveMessage = { type: "hello", t: Date.now(), agents: [...agents.values()], history: history(Date.now()), blackBoxMs };
+    const hello: LiveMessage = { type: "hello", t: Date.now(), agents: [...agents.values()], history: history(Date.now()), blackBoxMs, sessions: store.list() };
     live.send(JSON.stringify(hello));
     live.on("close", () => sockets.delete(live));
     live.on("error", () => sockets.delete(live));
@@ -213,10 +344,16 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     app,
     viewers: () => sockets.size,
     stats: () => ({ agents: [...agents.values()], stored: blackBox.length - head, storedEvents, viewers: sockets.size, rejected }),
+    sessions: store,
     async close() {
       clearInterval(pump);
+      clearInterval(sessionTimer);
+      clearInterval(pruneTimer);
+      const now = Date.now();
+      for (const [id, r] of active) store.finish(id, Math.min(now, r.until));
       for (const s of sockets) s.close();
       await app.close();
+      store.close();
     },
   };
 }
