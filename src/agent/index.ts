@@ -201,11 +201,24 @@ const crashHandlers = new Set<CrashHandler>();
 const triggerHandlers = new Set<TriggerHandler>();
 const TRIGGER_EVENT = "sockpit:trigger";
 
+// Appelés depuis process.emit : une erreur ici remonterait au jeu (ou gênerait son arrêt).
 function onProcessCrash(err: unknown, origin: string) {
-  for (const h of crashHandlers) h(err, origin);
+  for (const h of crashHandlers) {
+    try {
+      h(err, origin);
+    } catch {
+      /* ne jamais gêner l'arrêt du processus */
+    }
+  }
 }
 function onProcessTrigger(reason: unknown) {
-  for (const h of triggerHandlers) h(String(reason));
+  for (const h of triggerHandlers) {
+    try {
+      h(String(reason));
+    } catch {
+      /* ne jamais casser le jeu */
+    }
+  }
 }
 function addProcessHandlers(crash: CrashHandler | undefined, trig: TriggerHandler): () => void {
   // uncaughtExceptionMonitor ne change pas le comportement de Node : l'exception reste non captée
@@ -430,7 +443,8 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     if (!detail) {
       const history = takeRecent(now);
       history.push(e);
-      buffer = history;
+      // Le tampon peut encore contenir la fin d'un enregistrement précédent (plus ancienne).
+      buffer = buffer.length ? buffer.concat(history) : history;
       setDetail(true);
     } else {
       push(e);
@@ -847,7 +861,13 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       recentBytes: ringBytes,
     }),
     flush,
-    trigger: (reason, source = "game") => fire(source, reason),
+    trigger: (reason, source = "game") => {
+      try {
+        fire(source, String(reason));
+      } catch {
+        /* ne jamais casser le jeu */
+      }
+    },
     async stop() {
       active.delete(server);
       clearInterval(timer);

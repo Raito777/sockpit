@@ -24,7 +24,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install
-npm test            # 39 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
+npm test            # 40 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
 npm run build       # compile le module en JavaScript dans dist/
 ```
 
@@ -77,7 +77,8 @@ Résultats (1 000 bots, 100 rooms, 1 message/s, Node 22, Socket.IO 4.8.4, machin
 
 | Mesure | Valeur |
 | --- | --- |
-| Veille, avec le tampon de 30 s | 0,93 % d'un cœur (0,76 % sans tampon) |
+| Veille, module complet (tampon de 30 s, cause, groupes anonymisés, écrit sur le réseau) | 1,84 % d'un cœur (1,56 % sans écrit sur le réseau) : le tampon oblige à fabriquer tout le détail même quand personne ne regarde |
+| Veille avant cause et écrit sur le réseau | 0,93 % avec le tampon, 0,76 % sans |
 | Détail, tout compris (cause → effet, groupes anonymisés, écrit sur le réseau) | 1,87 % d'un cœur, dont ~0,3 pour l'envoi HTTP |
 | Écrit sur le réseau | ~0,4 point (`WIRE=0` pour comparer) |
 | Lien cause → effet | négligeable au banc (à vérifier sur un jeu très asynchrone sous Node 22) |

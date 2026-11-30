@@ -617,3 +617,19 @@ test("format v1 : source dans le lot, noms des groupes anonymisés par défaut",
   assert.deepEqual(batch.snapshot!.namespaces["/"].sockets.map((s) => s.groups), [[joins[0]], [joins[0]]]);
   await observer.stop();
 });
+
+test("déclenchement juste après la fin d'un enregistrement : rien n'est perdu", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined, { recordMs: 30, countersIntervalMs: 60_000 });
+  const a = nsp.connect("A");
+  observer.trigger("premier");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setTimeout(r, 40));   // fin de l'enregistrement
+  await observer.flush();                         // retour en veille (lot de veille : pas dû)
+  a.receive("pendant");                           // en veille : gardé dans le tampon
+  observer.trigger("second");
+  await new Promise((r) => setImmediate(r));
+  await observer.flush();
+  const kinds = batches.flatMap((b) => b.events).map((e) => (e.k === "trigger" ? `trigger:${e.reason}` : e.k));
+  assert.deepEqual(kinds, ["connect", "trigger:premier", "in", "trigger:second"]);
+  await observer.stop();
+});
