@@ -1,8 +1,14 @@
-# Visualiseur Socket.IO — prototype d'observation
+# Sockpit — the flight recorder for your WebSocket and Socket.IO traffic
 
-Un module qui observe le serveur Socket.IO d'un jeu **sans aucune ligne dans son code** (chargé au démarrage de Node), et un banc d'essai pour vérifier ce qu'il capte et ce qu'il coûte.
+Prototype. Un module (`@sockpit/agent`) qui observe le serveur Socket.IO d'un jeu **sans aucune ligne dans son code** (chargé au démarrage de Node), et un banc d'essai pour vérifier ce qu'il capte et ce qu'il coûte.
 
-Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**, par lots, toutes les 100 ms. Le format est décrit dans `src/agent/types.ts`.
+Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**. Joueurs anonymes, noms des groupes (rooms) anonymisés par défaut. Le format (v1, proposé) est décrit dans `docs/format-v1.md` et `src/agent/types.ts`.
+
+Trois régimes :
+
+- **Veille** (personne ne regarde) : un lot par seconde avec des compteurs (joueurs, groupes, messages et octets par type). Le détail des **30 dernières secondes** reste en mémoire, sans être envoyé.
+- **Détail** (un administrateur regarde : le collecteur répond `{"detail":true}`) : chaque événement, par lots toutes les 100 ms, avec le **lien cause → effet** (chaque envoi porte l'`id` du message entrant qui l'a déclenché).
+- **Enregistrement sur déclenchement** (erreur du jeu, `trigger()`, anomalie, bouton) : les 30 dernières secondes partent tout de suite, puis le détail pendant 30 s.
 
 ```
 docs/           cadrage, feuille de route, journal des mesures
@@ -18,7 +24,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install
-npm test            # 14 tests (faux Socket.IO, envoi HTTP réel, branchement sans code)
+npm test            # 36 tests (faux Socket.IO, envoi HTTP réel, vrais processus Node)
 npm run build       # compile le module en JavaScript dans dist/
 ```
 
@@ -36,14 +42,19 @@ Pour tester le branchement sans code, remplacez le terminal 2 par `npm run bench
 
 Options du serveur : `-- --no-observe` (sans le module), `-- --no-size` (sans estimation de taille), `-- --no-collector` (lots préparés mais pas envoyés).
 
-Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `VISUALIZER_URL` pour le serveur.
+Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `SOCKPIT_URL` pour le serveur, et pour mesurer une fonction : `MODE=detail` (détail sans attendre le collecteur), `RECENT=0` (sans tampon de 30 s), `CAUSE=0` (sans lien cause → effet), `GROUPS=clear` (noms de rooms en clair).
+
+Le mini-collecteur simule un administrateur : `ADMIN=0 npm run bench:collector` démarre sans (le module reste en veille) ; pendant la mesure, `POST /admin?on=1` ou `on=0` le fait arriver ou partir, et `POST /trigger?reason=…` déclenche un enregistrement.
+
+Sous Linux (ou dans le VM de Claude, où `tsx` ne fonctionne pas), `bash bench/run.sh 45` compile dans `out/`, lance les trois programmes, puis lit le profil CPU. Exemple : `ADMIN=0 TRIGGER_AT=35 bash bench/run.sh 45` (veille, déclenchement à 35 s).
 
 ### Ce qu'il faut vérifier
 
 | Question | Où regarder | Attendu |
 | --- | --- | --- |
-| Les 7 types d'événements arrivent-ils ? | Ctrl+C sur le collecteur : un exemple de chaque type | `connect`, `join`, `in`, `out`, `bcast`, `leave`, `disconnect` |
-| La carte est-elle juste ? | `joueurs=` et `rooms=` du collecteur | 1 000 joueurs, 100 rooms |
+| Les 7 types d'événements arrivent-ils ? | Ctrl+C sur le collecteur : un exemple de chaque type | `connect`, `join`, `in`, `out`, `bcast`, `leave`, `disconnect` (et `trigger` après un déclenchement) |
+| La carte est-elle juste ? | `joueurs=` et `groupes=` du collecteur | 1 000 joueurs, 100 groupes |
+| Le lien cause → effet est-il juste ? | Ctrl+C sur le collecteur : part des envois qui portent leur cause | `state`, `chat`, `pong-me`, `switched` : 100 % ; `tick` : 0 % |
 | Les diffusions sont-elles attribuées ? | exemple `bcast` | `state` avec `from` = un joueur ; `tick` et `chat` avec `from: "server"` |
 | Les livraisons d'une diffusion sont-elles bien comptées une seule fois ? | `out=` du collecteur | environ 50 `out`/s (les `pong-me` et `switched`), pas des milliers |
 | Combien coûte le module ? | `npm run bench:profile` (voir plus bas) | environ 1 % d'un cœur au pic |
@@ -62,14 +73,18 @@ npm run bench:bots                   # terminal 3 ; après ~30 s, Ctrl+C dans le
 npm run bench:profile                # lit le profil enregistré dans prof/
 ```
 
-Résultat de référence (1 000 bots, 100 rooms, 1 message/s, Node 22, Socket.IO 4.8.4, machine à 2 cœurs) :
+Résultats (1 000 bots, 100 rooms, 1 message/s, Node 22, Socket.IO 4.8.4, machine à 2 cœurs ; à ±0,2 point près d'une mesure à l'autre) :
 
 | Mesure | Valeur |
 | --- | --- |
-| Travail propre du module | 0,8 à 0,9 % d'un cœur |
-| Envoi HTTP au collecteur | 0,25 % d'un cœur |
-| Écart d'occupation du serveur, sans le processus collecteur (`--no-collector`) | + 1,2 point |
+| Veille, avec le tampon de 30 s | 0,93 % d'un cœur (0,76 % sans tampon) |
+| Détail, avec lien cause → effet et groupes anonymisés (format v1) | 1,57 % d'un cœur, dont ~0,3 pour l'envoi HTTP |
+| Lien cause → effet | négligeable au banc (à vérifier sur un jeu très asynchrone sous Node 22) |
+| Anonymisation des groupes | ~0,1 point |
+| Tampon de 30 s en mémoire | ~12 Mo de tas pour 63 000 événements |
 | Estimation de la taille | 0,02 % : inutile de la désactiver |
+
+Plafond fixé : 3 % d'un cœur au pic en mode détail.
 
 ## Brancher le module sur le jeu
 
@@ -77,29 +92,34 @@ Dans ce dossier, compilez une fois (et après chaque modification du module) : `
 
 ### Recommandé : sans code, au démarrage de Node
 
-Rien à écrire dans le jeu. Node charge `dist/register.js` avant le jeu, et le module se branche tout seul sur chaque `new Server()`, que le jeu utilise `import` ou `require`. Sans `VISUALIZER_URL`, il ne fait rien.
+Rien à écrire dans le jeu. Node charge `dist/register.js` avant le jeu, et le module se branche tout seul sur chaque `new Server()`, que le jeu utilise `import` ou `require`. Sans `SOCKPIT_URL`, il ne fait rien.
 
 PowerShell, depuis le dossier du jeu :
 
 ```powershell
 $env:NODE_OPTIONS = "--import file:///C:/chemin/vers/sockpit/dist/register.js"
-$env:VISUALIZER_URL = "http://127.0.0.1:4700/ingest"
-$env:VISUALIZER_LABEL = "data.name"
+$env:SOCKPIT_URL = "http://127.0.0.1:4700/ingest"
+$env:SOCKPIT_LABEL = "data.name"
+$env:SOCKPIT_GROUP_NAMES = "clear"   # facultatif : noms des rooms en clair
 npm run dev        # ou la commande habituelle du jeu
 ```
 
-Au démarrage, le jeu affiche `[visualiseur] observation active → …`. Sous Windows, un chemin absolu dans `--import` doit être écrit en URL `file:///` avec des `/`. Si le paquet est installé dans le jeu (`npm install ../chemin/vers/socketio-visualizer`), `--import socketio-visualizer/register` suffit.
+Au démarrage, le jeu affiche `[sockpit] observation active → …`. Sous Windows, un chemin absolu dans `--import` doit être écrit en URL `file:///` avec des `/`. Si le paquet est installé dans le jeu (`npm install ../chemin/vers/socketio-visualizer`), `--import @sockpit/agent/register` suffit.
 
 Les variables s'appliquent à tous les programmes Node lancés depuis ce terminal (npm, nodemon, tsx…). C'est voulu : un outil qui relance le jeu transmet le branchement. Les programmes qui n'utilisent pas Socket.IO ne sont pas touchés.
 
 | Variable | Rôle | Défaut |
 | --- | --- | --- |
-| `VISUALIZER_URL` | adresse du collecteur ; absente = désactivé | — |
-| `VISUALIZER_LABEL` | chemin du nom lisible d'un joueur sur le socket : `data.name`, `handshake.query.name`… | aucun nom |
-| `VISUALIZER_NAMESPACES` | `*` ou liste séparée par des virgules (`/,/admin`) | `*` (tous) |
-| `VISUALIZER_TOKEN` | jeton envoyé au collecteur (`Authorization: Bearer …`) | aucun |
-| `VISUALIZER_ID` | identifiant de ce serveur | `machine:pid` |
-| `VISUALIZER_QUIET` | `1` pour ne pas afficher le message de démarrage | — |
+| `SOCKPIT_URL` | adresse du collecteur ; absente = désactivé | — |
+| `SOCKPIT_LABEL` | chemin du nom lisible d'un joueur sur le socket : `data.name`, `handshake.query.name`… | aucun nom (joueurs anonymes) |
+| `SOCKPIT_GROUP_NAMES` | `clear` pour envoyer les noms des rooms en clair | anonymisés |
+| `SOCKPIT_NAMESPACES` | `*` ou liste séparée par des virgules (`/,/admin`) | `*` (tous) |
+| `SOCKPIT_MODE` | `detail` pour envoyer le détail sans attendre que le collecteur le demande | `auto` (veille) |
+| `SOCKPIT_TOKEN` | jeton envoyé au collecteur (`Authorization: Bearer …`) | aucun |
+| `SOCKPIT_ID` | identifiant de ce serveur | `machine:pid` |
+| `SOCKPIT_QUIET` | `1` pour ne pas afficher le message de démarrage | — |
+
+Les anciennes variables `VISUALIZER_*` ne sont plus lues (renommage du 30 novembre 2026).
 
 Avec Docker, ajoutez ces variables à l'environnement du conteneur du jeu, et rendez `dist/` accessible dans le conteneur (volume en lecture seule).
 
@@ -108,32 +128,48 @@ Avec Docker, ajoutez ces variables à l'environnement du conteneur du jeu, et re
 Pour un nom de joueur calculé ou un autre envoi (`transport`), installez le paquet dans le jeu et appelez le module juste après la création de `io` :
 
 ```ts
-import { observe } from "socketio-visualizer";
+import { observe } from "@sockpit/agent";
 
 const io = new Server(httpServer);
 observe(io, {
-  collectorUrl: "http://127.0.0.1:4700/ingest", // ou la variable VISUALIZER_URL
+  collectorUrl: "http://127.0.0.1:4700/ingest", // ou la variable SOCKPIT_URL
   label: (socket) => socket.data?.name,          // nom lisible du joueur, facultatif
   // namespaces: "*",                            // si le jeu utilise plusieurs namespaces
 });
 ```
 
-Options : `flushIntervalMs` (100), `snapshotIntervalMs` (10 000), `maxBuffer` (100 000), `size: "off"` pour ne pas estimer la taille, `headers`, `transport` pour un autre envoi. Si les deux méthodes sont présentes, l'appel dans le code l'emporte et le chargement au démarrage se met en retrait (message `déjà branché par observe() dans le jeu`) : rien n'est compté deux fois.
+Options : `mode` (`"auto"` ou `"detail"`), `groupNames` (`"anonymous"` ou `"clear"`), `recent` (`{ ms: 30 000, maxBytes: 16 Mo }` ou `false`), `recordMs` (30 000), `cause` (true), `triggers` (`errors`, `maxMessageBytes` 512 Kio, `disconnectBurst`), `flushIntervalMs` (100), `countersIntervalMs` (1 000), `maxTypes` (200), `snapshotIntervalMs` (10 000), `minSnapshotIntervalMs` (1 000), `maxBuffer` (100 000), `size: "off"` pour ne pas estimer la taille, `headers`, `transport` pour un autre envoi. Si les deux méthodes sont présentes, l'appel dans le code l'emporte et le chargement au démarrage se met en retrait (message `déjà branché par observe() dans le jeu`) : rien n'est compté deux fois.
 
-Dans les deux cas, lancez `npm run bench:collector` ici et jouez : le collecteur affiche les joueurs, les rooms et le débit réel du jeu.
+Dans les deux cas, lancez `npm run bench:collector` ici et jouez : le collecteur affiche les joueurs, les groupes et le débit réel du jeu.
+
+### Déclencher un enregistrement depuis le jeu
+
+Une erreur non captée ou une promesse rejetée non gérée déclenche d'elle-même l'envoi des 30 dernières secondes. Le module n'écoute que `uncaughtExceptionMonitor` : le jeu s'arrête exactement comme sans lui (même code de sortie, même message), au plus 2 s plus tard, le temps d'envoyer le tampon.
+
+Pour déclencher à la main, sans dépendre du module (sans effet s'il n'est pas chargé) :
+
+```js
+process.emit("sockpit:trigger", "score incohérent dans la partie 42");
+```
+
+ou, si le paquet est installé : `import { trigger } from "@sockpit/agent"; trigger("raison");`.
+
+Le module déclenche aussi seul sur un message de plus de 512 Kio estimés et sur une rafale de déconnexions anormales (au moins 20 en 5 s et 10 % des joueurs).
 
 ## Comment le module observe Socket.IO
 
 | Ce qu'on voit | Mécanisme |
 | --- | --- |
 | joueur → serveur (`in`) | `socket.onAny` |
+| lien cause → effet | `socket.dispatch()` (appelée après les écouteurs `onAny`, elle lance les gestionnaires du jeu) exécutée dans `AsyncLocalStorage.run(id)` |
+| erreurs du jeu | `process.on("uncaughtExceptionMonitor")` seulement ; une promesse rejetée non gérée y arrive avec l'origine `unhandledRejection` |
 | serveur → un joueur (`out`) | `socket.onAnyOutgoing`, ignoré pendant une diffusion |
 | serveur → rooms (`bcast`) | enveloppe de `adapter.broadcast` et `adapter.broadcastWithAck` de l'instance ; suit le remplacement de l'adaptateur (`io.adapter(...)`) |
-| entrées / sorties de room | événements `join-room` et `leave-room` de l'adaptateur (room personnelle ignorée) |
+| entrées / sorties de groupe | événements `join-room` et `leave-room` de l'adaptateur (room personnelle ignorée) |
 | branchement sans code | `Module._load` reconnaît les exports de socket.io ; `Server.prototype.of` signale chaque nouveau serveur, observé juste après sa construction |
 | émetteur d'une diffusion | déduit de l'exclusion : `socket.to(room)` exclut l'émetteur ; sinon `server` |
 
-Limites connues : les réponses aux accusés de réception (`callback(...)`) ne sont pas captées ; avec l'adaptateur Redis, une diffusion venue d'un autre serveur n'est vue que par celui-ci ; la taille est une estimation de la taille JSON, pas la taille exacte sur le réseau.
+Limites connues : les réponses aux accusés de réception (`callback(...)`) ne sont pas captées ; une promesse rejetée que le jeu gère lui-même (écouteur `unhandledRejection`) ne déclenche rien ; les erreurs de socket ne sont pas écoutées (le faire changerait le comportement de Socket.IO) ; avec l'adaptateur Redis, une diffusion venue d'un autre serveur n'est vue que par celui-ci ; la taille est une estimation de la taille JSON, pas la taille exacte sur le réseau.
 
 Pour reprendre le projet avec Claude, le contexte est dans `CLAUDE.md`.
 

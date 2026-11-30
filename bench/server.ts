@@ -29,7 +29,7 @@ const io = new Server(http, { transports: ["websocket"] });
 
 const observer = OBSERVE
   ? observe(io, {
-      collectorUrl: process.env.VISUALIZER_URL ?? "http://127.0.0.1:4700/ingest",
+      collectorUrl: process.env.SOCKPIT_URL ?? "http://127.0.0.1:4700/ingest",
       label: (s) => s.data?.name,
       size: SIZE,
       // MODE=detail : détail toujours envoyé ; sinon veille jusqu'à ce que le collecteur le demande.
