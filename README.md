@@ -26,7 +26,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les trois paquets
-npm test            # 71 tests : format (4), module (44 : faux Socket.IO, envoi HTTP réel, vrais processus Node), page (23, Vitest)
+npm test            # 72 tests : format (4), module (44 : faux Socket.IO, envoi HTTP réel, vrais processus Node), page (24, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/) et la page (packages/web/dist/)
 npm run dev         # la page avec de fausses données : http://localhost:5173
 ```
