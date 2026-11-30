@@ -29,16 +29,25 @@ async function collectorAvailable(): Promise<boolean> {
   }
 }
 
+const onVisibility = () => s.setHidden(document.visibilityState === "hidden");
+
 onMounted(async () => {
+  document.addEventListener("visibilitychange", onVisibility);
   if (await collectorAvailable()) s.connectLive(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);
   else start();
 });
 onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", onVisibility);
   s.stopFake();
   s.disconnectLive();
 });
 
-const sourceLabel = computed(() => ({ fake: "fausses données", live: "collecteur", offline: "collecteur injoignable…" })[s.source.value]);
+const sourceLabel = computed(() => ({
+  fake: "fausses données",
+  live: "collecteur",
+  offline: "collecteur injoignable…",
+  idle: "direct en pause (onglet caché)",
+})[s.source.value]);
 
 const series = computed(() => (void s.version.value, s.recording.value.series()));
 const counters = computed(() => (void s.version.value, s.recording.value.lastCounters));

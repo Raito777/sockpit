@@ -26,6 +26,8 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   const filter = reactive(emptyFilter(KINDS));
   /** événements qui passent le filtre, tenus à jour lot par lot */
   const filtered = shallowRef<ObsEvent[]>(markRaw([]));
+  /** heure du dernier lot reçu de chaque agent : à la reconnexion, l'historique déjà vu est ignoré */
+  const lastBatchT = new Map<string, number>();
 
   const refilter = () => {
     filtered.value = markRaw(recording.value.events.filter((e) => matches(e, filter)));
@@ -33,6 +35,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   watch(() => [filter.client, filter.group, filter.name, [...filter.kinds].join()], refilter);
 
   function ingest(batch: Batch) {
+    lastBatchT.set(batch.agent.id, Math.max(batch.t, lastBatchT.get(batch.agent.id) ?? -Infinity));
     const before = recording.value.evicted;
     const added = recording.value.ingest(batch);
     if (recording.value.evicted !== before || (added.length && filtered.value.length && added[0].t < filtered.value[filtered.value.length - 1].t)) {
@@ -78,8 +81,11 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   /* ----- Collecteur ----- */
 
-  /** "fake" : faux jeu ; "live" : collecteur ; "offline" : collecteur perdu, reconnexion en cours */
-  const source = ref<"fake" | "live" | "offline">("fake");
+  /**
+   * "fake" : faux jeu ; "live" : collecteur ; "offline" : collecteur perdu, reconnexion en cours ;
+   * "idle" : onglet caché depuis longtemps, direct débranché (le module revient en veille).
+   */
+  const source = ref<"fake" | "live" | "offline" | "idle">("fake");
   /** lots que le collecteur n'a pas pu envoyer à cette page (page trop lente) */
   const skipped = ref(0);
   let ws: WebSocket | undefined;
@@ -93,12 +99,18 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     goLive();
   }
 
-  /** Se branche sur le collecteur (`ws://hôte/live`) ; se reconnecte seul s'il redémarre. */
-  function connectLive(url: string) {
+  /**
+   * Se branche sur le collecteur (`ws://hôte/live`) ; se reconnecte seul s'il redémarre.
+   * `keep` : garder ce qui est déjà affiché (reconnexion) et n'ajouter que les lots nouveaux.
+   */
+  function connectLive(url: string, keep = false) {
     stopFake();
     disconnectLive();
     liveUrl = url;
-    reset();
+    if (!keep) {
+      reset();
+      lastBatchT.clear();
+    }
     source.value = "offline";
     const socket = (ws = new WebSocket(url));
     socket.onopen = () => { source.value = "live"; };
@@ -110,8 +122,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
         return;
       }
       if (msg.type === "hello") {
-        reset();
-        for (const b of msg.history) ingest(b);
+        for (const b of msg.history) if (b.t > (lastBatchT.get(b.agent.id) ?? -Infinity)) ingest(b);
       } else if (msg.type === "batches") {
         for (const b of msg.batches) ingest(b);
       } else if (msg.type === "lag") {
@@ -121,8 +132,26 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     socket.onclose = () => {
       if (ws !== socket) return;
       source.value = "offline";
-      retry = setTimeout(() => connectLive(liveUrl), 2_000);
+      retry = setTimeout(() => connectLive(liveUrl, true), 2_000);
     };
+  }
+
+  /* ----- Onglet caché ----- */
+
+  // Tant qu'une page est branchée, le module envoie le détail (coûteux). Un onglet oublié en
+  // arrière-plan rend la veille au module au bout de `idleAfterMs`, et se rebranche au retour.
+  let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
+  function setHidden(hidden: boolean, idleAfterMs = 120_000) {
+    if (hiddenTimer) clearTimeout(hiddenTimer);
+    hiddenTimer = undefined;
+    if (hidden && (source.value === "live" || source.value === "offline")) {
+      hiddenTimer = setTimeout(() => {
+        disconnectLive();
+        source.value = "idle";
+      }, idleAfterMs);
+    } else if (!hidden && source.value === "idle") {
+      connectLive(liveUrl, true);
+    }
   }
 
   function disconnectLive() {
@@ -168,7 +197,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   return {
     recording, version, live, cursor, cursorIndex, selected, filter, filtered, scenario, source, skipped,
-    ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake, connectLive, disconnectLive, trigger,
+    ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake, connectLive, disconnectLive, trigger, setHidden,
   };
 }
 

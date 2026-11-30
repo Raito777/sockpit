@@ -41,4 +41,48 @@ describe("source : collecteur", () => {
     s.disconnectLive();
     vi.useRealTimers();
   });
+
+  test("reconnexion : ce qui est affiché est gardé, l'historique déjà vu n'est pas compté deux fois", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWS);
+    const s = useSockpit();
+    s.connectLive("ws://localhost/live");
+    const game = new FakeGame(SMALL);
+    const b1 = [100, 200, 300].map((t) => game.next(t));
+    FakeWS.last.onopen!();
+    FakeWS.last.push({ type: "hello", t: 0, agents: [], history: b1, blackBoxMs: 300_000 });
+    const n = s.recording.value.events.length;
+    FakeWS.last.onclose!();
+    vi.advanceTimersByTime(2_100);
+    const b2 = [400, 500].map((t) => game.next(t));
+    FakeWS.last.onopen!();
+    FakeWS.last.push({ type: "hello", t: 0, agents: [], history: [...b1, ...b2], blackBoxMs: 300_000 });
+    expect(s.recording.value.events.length).toBe(n + b2.flatMap((b) => b.events).length);
+    s.disconnectLive();
+    vi.useRealTimers();
+  });
+
+  test("onglet caché 2 minutes : direct débranché ; au retour, rebranché", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWS);
+    const s = useSockpit();
+    s.connectLive("ws://localhost/live");
+    FakeWS.last.onopen!();
+    const first = FakeWS.last;
+    s.setHidden(true);
+    vi.advanceTimersByTime(60_000);
+    expect(s.source.value).toBe("live");
+    s.setHidden(false);
+    s.setHidden(true);
+    vi.advanceTimersByTime(119_000);
+    expect(s.source.value).toBe("live");
+    vi.advanceTimersByTime(2_000);
+    expect(s.source.value).toBe("idle");
+    vi.advanceTimersByTime(10_000);
+    expect(FakeWS.last).toBe(first);
+    s.setHidden(false);
+    expect(FakeWS.last).not.toBe(first);
+    s.disconnectLive();
+    vi.useRealTimers();
+  });
 });
