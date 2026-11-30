@@ -79,7 +79,7 @@ test("plafond : coupe la cause puis l'écriture sur le réseau, les rétablit qu
     assert.ok(observer.stats().cpu > 3, `coût estimé ${observer.stats().cpu} %`);
     assert.equal(a.conn.listenerCount("packetCreate"), 0, "écouteurs par paquet retirés");
     assert.equal(a.conn.transport.listenerCount("drain"), 0);
-    const loaded = batches.at(-1)!.counters!;
+    const loaded = batches.findLast((b) => b.counters)!.counters!;
     assert.deepEqual(loaded.load?.shed, ["cause", "wire"], "signalé dans les compteurs");
 
     // Cause coupée : le message entrant ne porte plus d'id.
@@ -99,7 +99,8 @@ test("plafond : coupe la cause puis l'écriture sur le réseau, les rétablit qu
     await until(() => batches.flatMap((b) => b.events).filter((e) => e.k === "in").length === 2);
     const again = batches.flatMap((b) => b.events).filter((e) => e.k === "in")[1];
     assert.equal(typeof (again as { id?: number }).id, "number", "lien cause → effet rétabli");
-    assert.equal(batches.at(-1)!.counters!.load?.shed, undefined);
+    await until(() => batches.at(-1)!.counters !== undefined);
+    assert.equal(batches.findLast((b) => b.counters)!.counters!.load?.shed, undefined);
   } finally {
     await observer.stop();
   }
@@ -119,7 +120,7 @@ test("plafond : rien de coupé sous le plafond ; désactivable", async () => {
   }
   await observer.stop();
   assert.deepEqual(observer.stats().shed, []);
-  const load = batches.at(-1)!.counters?.load ?? batches.findLast((b) => b.counters)!.counters!.load!;
+  const load = batches.findLast((b) => b.counters)!.counters!.load!;
   assert.equal(typeof load.cpu, "number");
   assert.ok(load.cpu < 3, `coût estimé ${load.cpu} %`);
   assert.equal(load.shed, undefined);
