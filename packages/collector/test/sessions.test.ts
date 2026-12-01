@@ -2,7 +2,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -118,4 +119,36 @@ test("suppression, conservation bornée, et persistance après redémarrage", as
   assert.equal(store.prune(0, 2), 1, "au-delà du nombre maximal");
   assert.deepEqual(store.list().map((s) => s.endedAt), [1_004, 1_003]);
   store.close();
+});
+
+test("résumé (JSON et Markdown) et export d'une session pour une IA", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sockpit-"));
+  const { c, post, api } = await start({ dataPath: join(dir, "s.db") });
+  try {
+    const s = (await api("POST", "/api/sessions/record?name=" + encodeURIComponent("lag à 14 h"))).json() as SessionInfo;
+    await post(batch([move(), move(), { k: "trigger", t: Date.now(), source: "game", reason: "score incohérent" }]));
+    await api("POST", `/api/sessions/${s.id}/stop`);
+    const sum = (await api("GET", `/api/sessions/${s.id}/summary`)).json() as { events: Record<string, number>; triggers: unknown[] };
+    assert.equal(sum.events.in, 2);
+    const md = await api("GET", `/api/sessions/${s.id}/summary?format=md`);
+    assert.match(md.headers["content-type"] as string, /text\/markdown/);
+    assert.match(md.body, /# Session Sockpit/);
+    assert.match(md.body, /score incohérent/);
+
+    const res = await api("GET", `/api/sessions/${s.id}/export`);
+    assert.equal(res.statusCode, 200);
+    assert.match(res.headers["content-disposition"] as string, /attachment; filename="sockpit-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-lag-a-14-h\.db"/);
+    const file = join(dir, "export.db");
+    writeFileSync(file, res.rawPayload);
+    const x = new DatabaseSync(file, { readOnly: true });
+    try {
+      assert.equal((x.prepare("SELECT name FROM last_session").get() as { name: string }).name, "lag à 14 h");
+      assert.equal((x.prepare("SELECT count(*) AS n FROM events").get() as { n: number }).n, 3);
+    } finally {
+      x.close();
+    }
+    assert.equal((await api("GET", "/api/sessions/999/export")).statusCode, 404);
+  } finally {
+    await c.close();
+  }
 });

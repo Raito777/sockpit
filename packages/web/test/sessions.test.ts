@@ -83,4 +83,21 @@ describe("sessions enregistrées", () => {
     await w.find("select").setValue("4");
     expect(w.emitted("open")![0]).toEqual([4]);
   });
+
+  test("export pour une IA et copie du résumé de la session ouverte", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const fetchMock = vi.fn(async () => new Response("# Session Sockpit 7", { headers: { "content-type": "text/markdown" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const w = mount(SessionBar, { props: { sessions: [session({ origin: "mcp" })], current: session(), recording: null } });
+    expect(w.find("a[download]").attributes("href")).toBe("/api/sessions/7/export");
+    expect(w.text()).toContain("(IA)");
+    const copy = w.findAll("button").find((b) => b.text() === "Copier le résumé")!;
+    await copy.trigger("click");
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("# Session Sockpit 7"));
+    expect(fetchMock).toHaveBeenCalledWith("/api/sessions/7/summary?format=md", { method: "GET" });
+    await vi.waitFor(() => expect(copy.text()).toBe("Résumé copié"));
+    const empty = mount(SessionBar, { props: { sessions: [], current: null, recording: null } });
+    expect(empty.find("a[download]").exists()).toBe(false);
+  });
 });

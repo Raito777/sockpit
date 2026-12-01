@@ -10,12 +10,14 @@
  * - `POST /api/trigger`, `GET /api/state` : bouton « enregistrer » et état pour la page.
  * - Sessions enregistrées en SQLite (`/api/sessions…`) : figer la boîte noire, enregistrer jusqu'à
  *   l'arrêt, ou automatiquement autour de chaque déclenchement du module (30 s avant, 30 s après).
+ *   Résumé (`/summary`, JSON ou Markdown) et export d'une session en fichier SQLite autonome
+ *   (`/export`), qui se décrit lui-même : à donner tel quel à une IA.
  * - La page compilée (packages/web/dist) est servie à la racine.
  *
  * Ne connaît que les notions génériques du format (espace, client, groupe) : rien de Socket.IO.
  */
 
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
@@ -24,7 +26,11 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import Type from "typebox";
 import { BatchSchema, MAX_REASON_LENGTH, type Batch, type CollectorReply } from "@sockpit/protocol";
 import type { AgentSummary, LiveMessage } from "./live.js";
-import { SessionStore, type SessionKind } from "./sessions.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SessionStore, type SessionInfo, type SessionKind } from "./sessions.js";
+import { summaryMarkdown } from "./derive.js";
 
 export interface CollectorOptions {
   /** jeton attendu dans `Authorization: Bearer …` sur /ingest ; absent = pas de vérification */
@@ -283,6 +289,40 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     return reply.type("application/json").send(body);
   });
 
+  app.get("/api/sessions/:id/summary", {
+    schema: { params: Id, querystring: Type.Object({ format: Type.Optional(Type.Union([Type.Literal("json"), Type.Literal("md")])) }) },
+  }, async (req, reply) => {
+    const id = (req.params as { id: number }).id;
+    const sum = store.summary(id);
+    if (!sum) return reply.code(404).send({ error: "session inconnue" });
+    if ((req.query as { format?: string }).format === "md") return reply.type("text/markdown; charset=utf-8").send(summaryMarkdown(sum));
+    return sum;
+  });
+
+  app.get("/api/sessions/:id/export", {
+    schema: { params: Id, querystring: Type.Object({ batches: Type.Optional(Type.Boolean()) }) },
+  }, async (req, reply) => {
+    const id = (req.params as { id: number }).id;
+    const s = store.get(id);
+    if (!s) return reply.code(404).send({ error: "session inconnue" });
+    if (!s.indexed) return reply.code(409).send({ error: "session en cours de conversion : réessayer dans un instant" });
+    const dir = await mkdtemp(join(tmpdir(), "sockpit-export-"));
+    const file = join(dir, "session.db");
+    try {
+      store.exportSession(id, file, (req.query as { batches?: boolean }).batches === true);
+    } catch (err) {
+      await rm(dir, { recursive: true, force: true });
+      throw err;
+    }
+    const stream = createReadStream(file);
+    const cleanup = () => void rm(dir, { recursive: true, force: true });
+    stream.on("close", cleanup);
+    return reply
+      .type("application/vnd.sqlite3")
+      .header("content-disposition", `attachment; filename="${exportName(s)}"`)
+      .send(stream);
+  });
+
   app.post("/api/sessions/freeze", {
     schema: { querystring: Type.Object({ name: Name, seconds: Type.Optional(Type.Integer({ minimum: 1 })) }) },
   }, async (req, reply) => {
@@ -408,4 +448,11 @@ interface LiveSocket {
   send(data: string): void;
   close(): void;
   on(event: "close" | "error", fn: () => void): void;
+}
+
+/** Nom du fichier exporté : sockpit-2026-12-01T14-02-03-raison.db (ASCII seulement). */
+export function exportName(s: SessionInfo): string {
+  const date = new Date(s.startedAt).toISOString().slice(0, 19).replace(/:/g, "-");
+  const what = (s.name || s.reason || s.kind).normalize("NFD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).toLowerCase();
+  return `sockpit-${date}${what ? `-${what}` : ""}.db`;
 }

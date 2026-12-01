@@ -13,6 +13,7 @@
  * décrit lui-même (`schema.ts`) : il peut être donné tel quel à une IA.
  */
 
+import { rmSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Batch, ObsEvent } from "@sockpit/protocol";
 import { ADDED_COLUMNS, COLUMNS, DDL, META, README, SCHEMA_VERSION, VIEWS } from "./schema.js";
@@ -249,11 +250,17 @@ export class SessionStore {
     const s = this.get(id);
     if (!s) throw new Error("session inconnue");
     if (s.endedAt !== null && s.indexed) this.summary(id); // résumé présent
+    // Base en mémoire (tests) : copiée d'abord dans un fichier pour pouvoir l'attacher.
+    let source = this.path;
+    if (source === ":memory:") {
+      source = `${target}.source`;
+      this.db.prepare("VACUUM INTO ?").run(source);
+    }
     const out = new DatabaseSync(target);
     try {
       out.exec("PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;");
       migrate(out);
-      out.prepare("ATTACH DATABASE ? AS src").run(this.path);
+      out.prepare("ATTACH DATABASE ? AS src").run(source);
       const tables = ["sessions", "events", "counters", "agent_windows", "session_agents", "snapshots", "clients", "memberships", ...(withBatches ? ["batches"] : [])];
       out.exec("BEGIN");
       for (const t of tables) {
@@ -270,6 +277,7 @@ export class SessionStore {
       out.exec("DETACH DATABASE src");
     } finally {
       out.close();
+      if (source !== this.path) rmSync(source, { force: true });
     }
   }
 

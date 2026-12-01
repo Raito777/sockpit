@@ -22,12 +22,16 @@ export interface SessionInfo {
   name: string;
   /** "freeze" : boîte noire figée ; "manual" : enregistrée jusqu'à l'arrêt ; "trigger" : autour d'un déclenchement */
   kind: "freeze" | "manual" | "trigger";
+  /** qui l'a lancée : la page ou l'API, le module (déclenchement), une IA (MCP) */
+  origin?: "user" | "trigger" | "mcp";
   reason: string | null;
   startedAt: number;
   endedAt: number | null;
   until: number | null;
   batches: number;
   events: number;
+  /** false : session d'une version précédente, encore en cours de conversion */
+  indexed?: boolean;
 }
 
 export type LiveMessage =
