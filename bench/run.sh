@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Banc d'essai complet sous Linux (VM de Claude ou poste Linux), sans tsx :
+# Banc d'essai complet sous Linux (poste Linux), sans tsx :
 # compile dans out/, lance collecteur + serveur profilé + bots, puis lit le profil CPU.
 #   bash bench/run.sh [durée en s] [options du serveur…]
 #   BOTS=1000 ROOMS=100 bash bench/run.sh 40 --no-collector

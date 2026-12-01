@@ -2,7 +2,7 @@
 
 Prototype. Un module (`@sockpit/agent`) qui observe le serveur Socket.IO d'un jeu **sans aucune ligne dans son code** (chargé au démarrage de Node), et un banc d'essai pour vérifier ce qu'il capte et ce qu'il coûte.
 
-Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**. Joueurs anonymes, noms des groupes (rooms) anonymisés par défaut. Le format (v1, figé le 30 novembre 2026) est décrit dans `docs/format-v1.md` et `src/agent/types.ts`.
+Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**. Joueurs anonymes, noms des groupes (rooms) anonymisés par défaut. Le format (v1, figé le 30 novembre 2026) est décrit dans `packages/protocol/src/index.ts`.
 
 Trois régimes :
 
@@ -11,7 +11,6 @@ Trois régimes :
 - **Enregistrement sur déclenchement** (erreur du jeu, `trigger()`, anomalie, bouton) : les 30 dernières secondes partent tout de suite, puis le détail pendant 30 s.
 
 ```
-docs/                 cadrage, feuille de route, format v1, journal des mesures, essai sur le jeu
 packages/protocol/    format v1 décrit avec TypeBox : types TypeScript et schéma JSON (le contrat)
 packages/agent/       le module @sockpit/agent (aucune dépendance à l'exécution, Socket.IO 4.x),
                       branchement sans code (src/register.ts), tests
@@ -99,11 +98,9 @@ Options du serveur : `-- --no-observe` (sans le module), `-- --no-size` (sans es
 
 Variables utiles : `BOTS`, `ROOMS`, `RATE` (messages/s par bot) pour les bots ; `PORT`, `ROOMS`, `TICK_MS`, `SOCKPIT_URL` pour le serveur, et pour mesurer une fonction : `MODE=detail` (détail sans attendre le collecteur), `RECENT=0` (sans tampon de 30 s), `CAUSE=0` (sans lien cause → effet), `GROUPS=clear` (noms de rooms en clair), `WIRE=0` (sans surveillance de l'écriture sur le réseau), `BUDGET=0` (sans plafond de coût), `MAX_CPU=0.01` (plafond à 1 %, pour le voir agir).
 
-Essai sur le vrai jeu : `docs/essai-jeu.md`.
-
 Le mini-collecteur simule un administrateur : `ADMIN=0 npm run bench:collector` démarre sans (le module reste en veille) ; pendant la mesure, `POST /admin?on=1` ou `on=0` le fait arriver ou partir, et `POST /trigger?reason=…` déclenche un enregistrement.
 
-Sous Linux (ou dans le VM de Claude, où `tsx` ne fonctionne pas), `bash bench/run.sh 45` compile dans `out/`, lance les trois programmes, puis lit le profil CPU. Exemple : `ADMIN=0 TRIGGER_AT=35 bash bench/run.sh 45` (veille, déclenchement à 35 s).
+Sous Linux, sans `tsx`, `bash bench/run.sh 45` compile dans `out/`, lance les trois programmes, puis lit le profil CPU. Exemple : `ADMIN=0 TRIGGER_AT=35 bash bench/run.sh 45` (veille, déclenchement à 35 s).
 
 ### Ce qu'il faut vérifier
 
@@ -147,7 +144,7 @@ Plafond fixé : 3 % d'un cœur au pic en mode détail.
 
 ## Brancher le module sur le jeu
 
-Dans ce dossier, compilez une fois (et après chaque modification du module) : `npm run build` (ou `npm run build -w @sockpit/agent` pour le module seul). Pas à pas pour le jeu : `docs/essai-jeu.md`.
+Dans ce dossier, compilez une fois (et après chaque modification du module) : `npm run build` (ou `npm run build -w @sockpit/agent` pour le module seul).
 
 ### Recommandé : sans code, au démarrage de Node
 
@@ -163,7 +160,7 @@ $env:SOCKPIT_GROUP_NAMES = "clear"   # facultatif : noms des rooms en clair
 npm run dev        # ou la commande habituelle du jeu
 ```
 
-Au démarrage, le jeu affiche `[sockpit] observation active → …`. Sous Windows, un chemin absolu dans `--import` doit être écrit en URL `file:///` avec des `/`. Si le paquet est installé dans le jeu (`npm install ../chemin/vers/socketio-visualizer/packages/agent`), `--import @sockpit/agent/register` suffit.
+Au démarrage, le jeu affiche `[sockpit] observation active → …`. Sous Windows, un chemin absolu dans `--import` doit être écrit en URL `file:///` avec des `/`. Si le paquet est installé dans le jeu (`npm install ../chemin/vers/sockpit/packages/agent`), `--import @sockpit/agent/register` suffit.
 
 Les variables s'appliquent à tous les programmes Node lancés depuis ce terminal (npm, nodemon, tsx…). C'est voulu : un outil qui relance le jeu transmet le branchement. Les programmes qui n'utilisent pas Socket.IO ne sont pas touchés.
 
@@ -231,7 +228,5 @@ Le module déclenche aussi seul sur un message de plus de 512 Kio estimés et su
 | émetteur d'une diffusion | déduit de l'exclusion : `socket.to(room)` exclut l'émetteur ; sinon `server` |
 
 Limites connues : les réponses aux accusés de réception (`callback(...)`) ne sont pas captées ; une promesse rejetée que le jeu gère lui-même (écouteur `unhandledRejection`) ne déclenche rien ; les erreurs de socket ne sont pas écoutées (le faire changerait le comportement de Socket.IO) ; avec l'adaptateur Redis, une diffusion venue d'un autre serveur n'est vue que par celui-ci ; la taille est une estimation de la taille JSON, pas la taille exacte sur le réseau.
-
-Pour reprendre le projet avec Claude, le contexte est dans `CLAUDE.md`.
 
 Licence MIT.

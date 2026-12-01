@@ -5,3 +5,8 @@ out/
 prof/
 data/
 packages/collector/data/
+
+# Notes de travail locales, hors du dépôt public
+docs/
+CLAUDE.md
+*.bundle

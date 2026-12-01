@@ -7,8 +7,7 @@
  * - les types TypeScript (`Batch`, `ObsEvent`…) en sont déduits. Le module n'importe **que les
  *   types** (`import type`) : aucune dépendance à l'exécution.
  *
- * Description complète : docs/format-v1.md. Le format ne change plus que par ajout de champs
- * facultatifs ; toute autre modification demande un format v2.
+ * Le format ne change plus que par ajout de champs facultatifs ; toute autre modification demande un format v2.
  *
  * Commun à tout WebSocket : chaque « source » (Socket.IO aujourd'hui, ws, uWebSockets.js,
  * Colyseus plus tard) traduit ses notions dans ce format :
