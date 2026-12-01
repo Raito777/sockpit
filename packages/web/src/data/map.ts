@@ -17,11 +17,12 @@ export interface GroupSpot extends Point {
 
 export interface MapLayout {
   server: Point;
+  /** grappes : les groupes dessinés comme tels */
   groups: Map<string, GroupSpot>;
   clients: Map<string, Point>;
-  /** membres de chaque groupe */
+  /** membres de chaque groupe (tous, y compris rooms privées et groupes de fond) */
   members: Map<string, string[]>;
-  /** groupes de chaque client (seulement ceux qui en ont plusieurs) */
+  /** groupes de chaque client qui en a plusieurs dessinés en grappes */
   multi: Map<string, string[]>;
   /**
    * Liens d'appartenance : un client de plusieurs groupes est relié à chaque grappe dont il fait
@@ -30,24 +31,47 @@ export interface MapLayout {
   links: { sid: string; group: string }[];
   /** clients placés entre leurs grappes (groupes de tailles comparables) */
   bridges: Set<string>;
-  /** grappe où chaque client est dessiné (absent : pont entre grappes, ou sans groupe) */
+  /** grappe où chaque client est dessiné (absent : pont entre grappes, ou sans grappe) */
   host: Map<string, string>;
+  /**
+   * Rooms privées : groupe d'un seul membre, qui est aussi dans un autre groupe (sa « boîte aux
+   * lettres »). Pas de grappe : un message envoyé à ce groupe va droit au joueur.
+   */
+  inboxes: Map<string, string>;
+  /**
+   * Groupes de fond : ceux qui contiennent presque tout le monde (salon général). Pas de grappe,
+   * personne n'y est rangé : un anneau autour de la carte.
+   */
+  backgrounds: Map<string, GroupSpot>;
 }
 
 const GOLDEN = 2.399963229728653;
+/** part des clients au-delà de laquelle un groupe devient un fond */
+const BACKGROUND_SHARE = 0.8;
+/** pas de groupe de fond en dessous de ce nombre de clients (trop peu pour en juger) */
+const BACKGROUND_MIN = 5;
 
 /**
- * Disposition. Grappes autour du serveur, rangées pour que les groupes qui partagent des membres
+ * Disposition. Avant tout, deux sortes de groupes ne sont pas dessinées en grappes, reconnues à
+ * leur seule taille (rien de propre à un jeu ni à Socket.IO) :
+ * - une room privée (un seul membre, qui est aussi dans un autre groupe) devient une propriété du
+ *   joueur ;
+ * - un groupe de fond (au moins 80 % des clients) devient un anneau autour de la carte.
+ * Ensuite, grappes autour du serveur, rangées pour que les groupes qui partagent des membres
  * soient voisins : sur un cercle jusqu'à 12 groupes, au-delà sur des anneaux concentriques.
  * Un client d'un seul groupe est dans sa grappe. Un client de plusieurs groupes est dans la grappe
- * de son groupe principal (nettement plus petit que les autres : sa partie plutôt que son équipe
- * ou un salon général) ; sinon il est placé au barycentre de ses grappes, entre elles, avec les
- * autres clients des mêmes groupes. Dans les deux cas, il est relié aux grappes de ses autres
- * groupes. Coordonnées dans [0, 1] × [0, 1].
+ * de son groupe principal (nettement plus petit que les autres : sa partie plutôt que son équipe) ;
+ * sinon il est placé au barycentre de ses grappes, entre elles, avec les autres clients des mêmes
+ * groupes. Dans les deux cas, il est relié aux grappes de ses autres groupes. Les clients sans
+ * grappe sont répartis autour du serveur (dans tout le disque s'il n'y a aucune grappe).
+ * Coordonnées dans [0, 1] × [0, 1].
  */
 export function layout(groups: Map<string, string[]>, loose: string[]): MapLayout {
   const server = { x: 0.5, y: 0.5 };
-  const out: MapLayout = { server, groups: new Map(), clients: new Map(), members: groups, multi: new Map(), links: [], bridges: new Set(), host: new Map() };
+  const out: MapLayout = {
+    server, groups: new Map(), clients: new Map(), members: groups, multi: new Map(), links: [], bridges: new Set(), host: new Map(),
+    inboxes: new Map(), backgrounds: new Map(),
+  };
 
   // Groupes de chaque client.
   const memberOf = new Map<string, string[]>();
@@ -58,26 +82,38 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
       else memberOf.set(sid, [g]);
     }
   }
-  for (const [sid, gs] of memberOf) if (gs.length > 1) out.multi.set(sid, gs.sort());
+  const total = memberOf.size + loose.length;
+
+  // Rooms privées et groupes de fond : reconnus à leur taille.
+  const clustered = new Map<string, string[]>();
+  for (const [g, sids] of groups) {
+    if (sids.length === 1 && memberOf.get(sids[0])!.length > 1) out.inboxes.set(g, sids[0]);
+    else if (total >= BACKGROUND_MIN && sids.length >= BACKGROUND_SHARE * total) out.backgrounds.set(g, { ...server, r: 0, size: sids.length });
+    else clustered.set(g, sids);
+  }
+  [...out.backgrounds.keys()].sort().forEach((g, i) => { out.backgrounds.get(g)!.r = 0.485 - i * 0.012; });
+  const groupsOf = new Map<string, string[]>();
+  for (const [g, sids] of clustered) for (const sid of sids) push(groupsOf, sid, g);
+  for (const [sid, gs] of groupsOf) if (gs.length > 1) out.multi.set(sid, gs.sort());
 
   // Grappes, dans l'ordre qui rapproche les groupes qui partagent des membres.
-  const order = orderGroups([...groups.keys()].sort(), out.multi);
+  const order = orderGroups([...clustered.keys()].sort(), out.multi);
   const spots = placeGroups(order.length);
-  order.forEach((g, i) => out.groups.set(g, { ...spots.at[i], r: spots.r, size: groups.get(g)!.length }));
+  order.forEach((g, i) => out.groups.set(g, { ...spots.at[i], r: spots.r, size: clustered.get(g)!.length }));
 
   // Où dessiner chaque client : sa grappe (hôte), ou un pont entre ses grappes.
   const hosted = new Map<string, string[]>();
   const bridges = new Map<string, { at: Point; sids: string[] }>();
-  for (const [g, sids] of groups) {
+  for (const [g, sids] of clustered) {
     for (const sid of sids) {
-      const gs = memberOf.get(sid)!;
+      const gs = groupsOf.get(sid)!;
       if (gs.length === 1) {
         push(hosted, g, sid);
         continue;
       }
       if (gs[0] !== g) continue; // traité une fois, avec son premier groupe
       const at = barycentre(gs, out.groups);
-      const host = mainGroup(gs, groups) ?? nearestGroup(at, out.groups, gs);
+      const host = mainGroup(gs, clustered) ?? nearestGroup(at, out.groups, gs);
       if (host) {
         push(hosted, host, sid);
         for (const other of gs) if (other !== host) out.links.push({ sid, group: other });
@@ -117,9 +153,14 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
       out.bridges.add(sid);
     });
   }
-  loose.forEach((sid, k) => {
-    const a = (k / Math.max(1, loose.length)) * Math.PI * 2;
-    out.clients.set(sid, { x: 0.5 + 0.09 * Math.cos(a), y: 0.5 + 0.09 * Math.sin(a) });
+  // Sans grappe (sans groupe, ou seulement une room privée ou un groupe de fond) : autour du
+  // serveur ; dans tout le disque s'il n'y a aucune grappe (salon commun à tous, par exemple).
+  const free = [...[...memberOf.keys()].filter((sid) => !groupsOf.has(sid)).sort(), ...loose];
+  const [lo, hi] = out.groups.size ? [0.06, 0.13] : [0.08, 0.44];
+  free.forEach((sid, k) => {
+    const rr = Math.sqrt(lo * lo + ((k + 0.5) / free.length) * (hi * hi - lo * lo));
+    const a = k * GOLDEN;
+    out.clients.set(sid, { x: 0.5 + rr * Math.cos(a), y: 0.5 + rr * Math.sin(a) });
   });
   return out;
 }
@@ -284,14 +325,20 @@ export function highlight(e: ObsEvent, L: MapLayout): Highlight {
       const from = e.from !== "server" ? client(e.from) : undefined;
       if (from) { h.segments.push([from, L.server]); h.points.push(from); }
       for (const g of e.groups) {
-        const c = group(g) ?? client(g);
+        const inbox = L.inboxes.get(g);
+        const bg = L.backgrounds.get(g);
+        if (bg) { h.rings.push(bg); continue; }
+        const c = group(g) ?? client(inbox ?? g);
         if (!c) continue;
         h.segments.push([L.server, c]);
         if ("r" in c) h.rings.push(c as Point & { r: number });
         else h.points.push(c);
       }
-      // Tout l'espace : toutes les grappes.
-      if (e.groups.length === 0) for (const c of L.groups.values()) { h.segments.push([L.server, c]); h.rings.push(c); }
+      // Tout l'espace : toutes les grappes et les groupes de fond.
+      if (e.groups.length === 0) {
+        for (const c of L.groups.values()) { h.segments.push([L.server, c]); h.rings.push(c); }
+        for (const c of L.backgrounds.values()) h.rings.push(c);
+      }
       break;
     }
     case "join":
@@ -351,6 +398,14 @@ export interface ParticleOptions {
 
 /** Au-delà de ce nombre de livraisons en vol : mode regroupé. */
 export const PARTICLE_BUDGET = 2_500;
+
+/** cible d'une diffusion à tout l'espace */
+const ALL = "\u0000tous";
+/**
+ * Une diffusion à un groupe de fond (ou à tout l'espace) : au plus autant de particules, vers des
+ * destinataires qui changent d'un message à l'autre ; chacune grossit selon ce qu'elle représente.
+ */
+const SAMPLE = 8;
 
 /** Tranche de regroupement des particules quand il y en a trop (ms). */
 const BUCKET_MS = 150;
@@ -421,35 +476,61 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
       case "bcast": {
         const q = age / FLIGHT_MS.bcast;
         if (q >= 1) break;
-        const targets = e.groups.length ? e.groups : [...L.groups.keys()];
-        if (grouped || e.n > perEventMax) {
-          const w = Math.max(1, e.n / Math.max(1, targets.length));
-          for (const g of targets) {
-            const c = L.groups.get(g) ?? L.clients.get(g);
-            if (!c) continue;
-            if (grouped) burst("bcast", g, [S, c], e.t, w);
-            else streak(res, "bcast", [S, c], q, w);
-          }
-          break;
-        }
+        // Sans groupe : tout l'espace, c'est-à-dire tous les clients.
+        const targets = e.groups.length ? e.groups : [ALL];
+        const many = grouped || e.n > perEventMax;
+        const w = Math.max(1, e.n / targets.length);
         const except = new Set<string>();
-        for (const x of e.except) {
-          except.add(x);
-          for (const m of L.members.get(x) ?? []) except.add(m);
+        if (!many) {
+          for (const x of e.except) {
+            except.add(x);
+            for (const m of L.members.get(x) ?? []) except.add(m);
+          }
         }
         const seen = new Set<string>();
         for (const g of targets) {
-          const c = L.groups.get(g);
-          if (!c) {
-            const p2 = L.clients.get(g); // envoi à un seul socket par son id
-            if (p2) streak(res, "bcast", [S, p2], q);
+          // Room privée : le message va droit au joueur, comme un envoi direct.
+          const inbox = L.inboxes.get(g);
+          const direct = inbox !== undefined ? L.clients.get(inbox) : L.groups.has(g) ? undefined : L.clients.get(g);
+          if (direct) {
+            const k = inbox !== undefined ? "out" : "bcast";
+            if (grouped) burst(k, g, [S, direct], e.t, 1);
+            else streak(res, k, [S, direct], age / FLIGHT_MS[k]);
             continue;
           }
-          for (const sid of L.members.get(g) ?? []) {
-            if (except.has(sid) || seen.has(sid)) continue;
-            seen.add(sid);
-            const m = L.clients.get(sid);
-            if (m) streak(res, "bcast", [S, c, m], q);
+          const c = L.groups.get(g);
+          if (c) {
+            if (many) {
+              if (grouped) burst("bcast", g, [S, c], e.t, w);
+              else streak(res, "bcast", [S, c], q, w);
+              continue;
+            }
+            for (const sid of L.members.get(g) ?? []) {
+              if (except.has(sid) || seen.has(sid)) continue;
+              seen.add(sid);
+              const m = L.clients.get(sid);
+              if (m) streak(res, "bcast", [S, c, m], q);
+            }
+            continue;
+          }
+          // Groupe de fond ou tout l'espace : vers chaque membre, ou vers un échantillon s'il y en a trop.
+          const members = g === ALL ? [...L.clients.keys()] : (L.members.get(g) ?? []);
+          if (!many && members.length <= SAMPLE) {
+            for (const sid of members) {
+              if (except.has(sid) || seen.has(sid)) continue;
+              seen.add(sid);
+              const m = L.clients.get(sid);
+              if (m) streak(res, "bcast", [S, m], q);
+            }
+            continue;
+          }
+          const k = Math.min(SAMPLE, members.length);
+          const offset = (Math.floor(e.t) * 7 + i * 13) % Math.max(1, members.length);
+          for (let j = 0; j < k; j++) {
+            const m = L.clients.get(members[(offset + Math.floor((j * members.length) / k)) % members.length]);
+            if (!m) continue;
+            if (grouped) burst("bcast", `${g}#${j}`, [S, m], e.t, w / k);
+            else streak(res, "bcast", [S, m], q, w / k);
           }
         }
         break;

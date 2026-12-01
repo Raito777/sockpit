@@ -112,7 +112,8 @@ function draw() {
   } else if (hover?.kind === "client") {
     const sid = hover.sid;
     hotClients.add(sid);
-    const gs = M.multi.get(sid) ?? [...M.members].filter(([, m]) => m.includes(sid)).map(([g]) => g);
+    // Ses grappes seulement : un groupe de fond mettrait tout le monde en avant.
+    const gs = M.multi.get(sid) ?? [...M.members].filter(([g, m]) => M.groups.has(g) && m.includes(sid)).map(([g]) => g);
     for (const g of gs) {
       hotGroups.add(g);
       for (const sid of M.members.get(g) ?? []) hotClients.add(sid);
@@ -129,6 +130,19 @@ function draw() {
     if (hot) { ctx.globalAlpha = 0.08; ctx.fillStyle = accent; ctx.fill(); }
   }
   ctx.globalAlpha = 1;
+  // Groupes de fond (presque tout le monde) : un anneau autour de la carte, avec leur effectif.
+  ctx.font = "10px system-ui, sans-serif";
+  for (const [g, c] of M.backgrounds) {
+    const hot = hotGroups.has(g);
+    ctx.strokeStyle = hot ? accent : muted;
+    ctx.globalAlpha = hot ? 0.9 : 0.45;
+    ctx.lineWidth = hot ? 2 : 1;
+    ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * side, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = muted;
+    ctx.fillText(`${short(g)} · ${c.size} membres (fond)`, X(c.x) + 6, Y(c.y - c.r) + 12 + [...M.backgrounds.keys()].indexOf(g) * 12);
+  }
+  ctx.lineWidth = 1;
   // Nombre de membres au centre de chaque grappe (lisible jusqu'à une trentaine de groupes).
   if (M.groups.size <= 30 && side > 200) {
     ctx.font = "10px system-ui, sans-serif";
@@ -278,18 +292,32 @@ function draw() {
 const short = (g: string) => (g.length > 16 ? `${g.slice(0, 15)}…` : g);
 
 function tooltip(M: MapLayout): string[] {
+  // Survol d'un joueur parti ou d'un groupe disparu (autre instant, autre enregistrement) : oublié.
+  if (hover && (hover.kind === "client" ? !M.clients.has(hover.sid) : !M.groups.has(hover.group) && !M.backgrounds.has(hover.group))) hover = null;
   if (!hover) return [];
   if (hover.kind === "group") {
     const members = M.members.get(hover.group) ?? [];
     const shared = members.filter((sid) => M.multi.has(sid)).length;
-    return [`groupe ${short(hover.group)}`, `${members.length} membre${members.length > 1 ? "s" : ""}`, ...(shared ? [`dont ${shared} aussi dans d'autres groupes`] : [])];
+    const bg = M.backgrounds.has(hover.group);
+    return [
+      `groupe ${short(hover.group)}${bg ? " (fond : presque tous les joueurs)" : ""}`,
+      `${members.length} membre${members.length > 1 ? "s" : ""}`,
+      ...(shared && !bg ? [`dont ${shared} aussi dans d'autres groupes`] : []),
+    ];
   }
   const sid = hover.sid;
   const c = props.recording.stateAt(displayTime()).clients.get(sid);
   const gs = c ? [...c.groups] : [];
+  const list = (xs: string[]) => `${xs.slice(0, 3).map(short).join(", ")}${xs.length > 3 ? ` +${xs.length - 3}` : ""}`;
+  const clusters = gs.filter((g) => M.groups.has(g));
+  const inbox = gs.filter((g) => M.inboxes.has(g));
+  const bgs = gs.filter((g) => M.backgrounds.has(g));
   return [
     c?.label ? `${c.label} (${sid.slice(0, 8)}…)` : sid,
-    gs.length ? `groupe${gs.length > 1 ? "s" : ""} : ${gs.slice(0, 3).map(short).join(", ")}${gs.length > 3 ? ` +${gs.length - 3}` : ""}` : "sans groupe",
+    ...(clusters.length ? [`groupe${clusters.length > 1 ? "s" : ""} : ${list(clusters)}`] : []),
+    ...(bgs.length ? [`fond : ${list(bgs)}`] : []),
+    ...(inbox.length ? [`room privée : ${list(inbox)}`] : []),
+    ...(gs.length ? [] : ["sans groupe"]),
   ];
 }
 
@@ -308,6 +336,9 @@ function hit(ev: MouseEvent): typeof hover {
   }
   if (best) return { kind: "client", sid: best };
   for (const [g, c] of L.groups) if ((c.x - x) ** 2 + (c.y - y) ** 2 <= c.r * c.r) return { kind: "group", group: g };
+  // Anneau d'un groupe de fond, à quelques pixels près.
+  const d = Math.hypot(x - 0.5, y - 0.5);
+  for (const [g, c] of L.backgrounds) if (Math.abs(d - c.r) <= 5 / side) return { kind: "group", group: g };
   return null;
 }
 

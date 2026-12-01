@@ -82,7 +82,7 @@ describe("carte : groupes partagés", () => {
     expect(L.members.get("A")).toContain("j2");
   });
 
-  test("un salon général ne déplace personne : chacun reste dans sa petite grappe, relié au salon", async () => {
+  test("un salon général ne déplace personne : chacun reste dans sa petite grappe, le salon devient le fond", async () => {
     const { layout } = await import("../src/data/map.js");
     const all = Array.from({ length: 40 }, (_, i) => `p${i}`);
     const groups = new Map<string, string[]>([["salon", all]]);
@@ -93,7 +93,9 @@ describe("carte : groupes partagés", () => {
       const p = L.clients.get(sid)!;
       expect(Math.hypot(p.x - c.x, p.y - c.y)).toBeLessThanOrEqual(c.r);
     }
-    expect(L.links.filter((l) => l.group === "salon").length).toBe(40);
+    expect(L.backgrounds.has("salon")).toBe(true);
+    expect(L.groups.has("salon")).toBe(false);
+    expect(L.links.filter((l) => l.group === "salon").length).toBe(0);
     expect(L.bridges.size).toBe(0);
   });
 
@@ -148,5 +150,68 @@ describe("carte : particules", () => {
     console.log(`particules 1 000 joueurs : ${ms.toFixed(2)} ms par image, ${n} particules`);
     expect(ms).toBeLessThan(8);
     expect(n).toBeGreaterThan(100);
+  });
+});
+
+describe("carte : rooms privées et groupe de fond (reconnus à leur taille)", () => {
+  // Un salon commun à tous, et une room privée par joueur pour les messages privés.
+  const players = Array.from({ length: 30 }, (_, i) => `p${i}`);
+  const groups = new Map<string, string[]>([["salon", players], ...players.map((p) => [`prive-${p}`, [p]] as [string, string[]])]);
+
+  test("aucune grappe d'un seul joueur : rooms privées rattachées au joueur, salon en fond, joueurs répartis", () => {
+    const L = layout(groups, []);
+    expect(L.groups.size).toBe(0);
+    expect(L.inboxes.size).toBe(30);
+    expect(L.inboxes.get("prive-p3")).toBe("p3");
+    expect([...L.backgrounds.keys()]).toEqual(["salon"]);
+    expect(L.links.length).toBe(0);
+    expect(L.multi.size).toBe(0);
+    expect(L.clients.size).toBe(30);
+    // Répartis dans le disque, pas entassés sur un petit anneau.
+    const d = [...L.clients.values()].map((p) => Math.hypot(p.x - 0.5, p.y - 0.5));
+    expect(Math.max(...d)).toBeGreaterThan(0.35);
+    expect(Math.min(...d)).toBeGreaterThan(0.05);
+  });
+
+  test("avec des parties en plus : les parties restent des grappes", () => {
+    const g2 = new Map(groups);
+    g2.set("partie-a", players.slice(0, 15));
+    g2.set("partie-b", players.slice(15));
+    const L = layout(g2, []);
+    expect([...L.groups.keys()].sort()).toEqual(["partie-a", "partie-b"]);
+    expect(L.inboxes.size).toBe(30);
+    expect(L.backgrounds.has("salon")).toBe(true);
+    for (const sid of players.slice(0, 15)) expect(L.host.get(sid)).toBe("partie-a");
+  });
+
+  test("un joueur seul dans une vraie room (sans autre groupe) reste une grappe ; pas de fond avec trop peu de joueurs", () => {
+    const L = layout(new Map([["attente", ["A"]], ["partie", ["B", "C"]]]), []);
+    expect(L.groups.has("attente")).toBe(true);
+    expect(L.inboxes.size).toBe(0);
+    expect(L.backgrounds.size).toBe(0);
+  });
+
+  test("message privé : particule du serveur droit au joueur ; salon : vers chaque membre, ou un échantillon", async () => {
+    const { particles } = await import("../src/data/map.js");
+    const L = layout(groups, []);
+    const whisper = { k: "bcast" as const, t: 1_000, ns: "/", from: "server", groups: ["prive-p3"], except: [], ev: "whisper", bytes: 1, n: 1 };
+    const P = particles([whisper], 1_200, L);
+    expect(P.streaks.out.length).toBe(4);
+    expect(P.streaks.bcast.length).toBe(0);
+    const [, , x1, y1] = P.streaks.out;
+    const p3 = L.clients.get("p3")!;
+    expect(Math.hypot(x1 - p3.x, y1 - p3.y)).toBeLessThan(Math.hypot(0.5 - p3.x, 0.5 - p3.y));
+    const move = { k: "bcast" as const, t: 1_000, ns: "/", from: "p1", groups: ["salon"], except: ["p1"], ev: "state", bytes: 1, n: 29 };
+    // 29 destinataires : un échantillon de 8 particules, chacune pesant ~3,6 livraisons.
+    const sampled = particles([move], 1_300, L);
+    expect(sampled.streaks.bcast.length / 4).toBe(8);
+    expect(sampled.heavy.bcast[0]).toBeCloseTo(29 / 8, 5);
+    // L'échantillon change d'un message à l'autre.
+    const other = particles([{ ...move, t: 1_001 }], 1_301, L);
+    expect(other.streaks.bcast).not.toEqual(sampled.streaks.bcast);
+    // Petit salon (≤ 8 destinataires) : une particule par membre.
+    const few = layout(new Map([["salon", ["a", "b", "c", "d", "e", "f"]]]), []);
+    expect(few.backgrounds.has("salon")).toBe(true);
+    expect(particles([{ ...move, from: "a", except: ["a"], n: 5 }], 1_300, few).streaks.bcast.length / 4).toBe(5);
   });
 });
