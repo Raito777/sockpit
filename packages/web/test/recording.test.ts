@@ -74,3 +74,69 @@ describe("enregistrement", () => {
     expect(indexAt(list, 9)).toBe(4);
   });
 });
+
+describe("état des groupes à un instant (carte rejouée)", () => {
+  const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
+  let seq = 0;
+  const batch = (t: number, events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq: seq++, t, mode: "detail", dropped: 0, events, ...extra });
+
+  test("entrées, sorties, départs : l'état suit l'heure demandée, pas la fin", () => {
+    seq = 0;
+    const rec = new Recording();
+    rec.ingest(batch(100, [], { snapshot: { t: 100, namespaces: { "/": { sockets: [{ sid: "A", groups: ["g1"] }] } } } }));
+    rec.ingest(batch(1_000, [{ k: "connect", t: 900, ns: "/", sid: "B" }, { k: "join", t: 950, ns: "/", sid: "B", group: "g1" }]));
+    rec.ingest(batch(7_000, [{ k: "join", t: 6_000, ns: "/", sid: "A", group: "g2" }]));
+    rec.ingest(batch(13_000, [{ k: "leave", t: 12_000, ns: "/", sid: "A", group: "g1" }, { k: "disconnect", t: 12_500, ns: "/", sid: "B", reason: "x" }]));
+    const groupsOf = (t: number) => Object.fromEntries([...rec.stateAt(t).clients].map(([sid, c]) => [sid, [...c.groups].sort()]));
+    expect(groupsOf(500)).toEqual({ A: ["g1"] });
+    expect(groupsOf(960)).toEqual({ A: ["g1"], B: ["g1"] });
+    expect(groupsOf(6_500)).toEqual({ A: ["g1", "g2"], B: ["g1"] });
+    expect(groupsOf(12_200)).toEqual({ A: ["g2"], B: ["g1"] });
+    expect(groupsOf(20_000)).toEqual({ A: ["g2"] });
+    // Retour en arrière après être allé à la fin.
+    expect(groupsOf(960)).toEqual({ A: ["g1"], B: ["g1"] });
+    // Même état, même clé (la carte ne refait pas sa disposition).
+    expect(rec.stateAt(7_000).key).toBe(rec.stateAt(8_000).key);
+    expect(rec.stateAt(7_000).key).not.toBe(rec.stateAt(12_100).key);
+  });
+
+  test("événements arrivés en retard : rangés à leur place", () => {
+    seq = 0;
+    const rec = new Recording();
+    rec.ingest(batch(100, [{ k: "connect", t: 50, ns: "/", sid: "A" }]));
+    rec.ingest(batch(20_000, [{ k: "join", t: 19_000, ns: "/", sid: "A", group: "g1" }]));
+    rec.ingest(batch(20_100, [{ k: "join", t: 3_000, ns: "/", sid: "A", group: "g0" }]));
+    expect([...rec.stateAt(5_000).clients.get("A")!.groups]).toEqual(["g0"]);
+    expect([...rec.stateAt(19_500).clients.get("A")!.groups].sort()).toEqual(["g0", "g1"]);
+  });
+
+  test("faux jeu de 60 s : l'état à chaque instant correspond à celui du jeu à ce moment", () => {
+    const game = new FakeGame(SMALL);
+    const rec = new Recording();
+    const states: [number, string][] = [];
+    for (let t = 100; t <= 60_000; t += 100) {
+      rec.ingest(game.next(t));
+      if (t % 7_000 === 0) states.push([t, JSON.stringify(game.state().map((p) => p.sid).sort())]);
+    }
+    for (const [t, sids] of states) expect(JSON.stringify([...rec.stateAt(t).clients.keys()].sort()), `t=${t}`).toBe(sids);
+  });
+});
+
+describe("état avant le premier instantané (session commencée entre deux instantanés)", () => {
+  const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
+  let seq = 0;
+  const batch = (t: number, events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq: seq++, t, mode: "detail", dropped: 0, events, ...extra });
+
+  test("reconstitué à rebours depuis l'instantané : entrées, sorties, départs défaits", () => {
+    const rec = new Recording();
+    // Pas d'instantané au début : seulement des changements.
+    rec.ingest(batch(1_000, [{ k: "join", t: 500, ns: "/", sid: "A", group: "g2" }]));
+    rec.ingest(batch(2_000, [{ k: "leave", t: 1_500, ns: "/", sid: "B", group: "g1" }, { k: "disconnect", t: 1_500, ns: "/", sid: "B", reason: "x" }]));
+    rec.ingest(batch(3_000, [], { snapshot: { t: 3_000, namespaces: { "/": { sockets: [{ sid: "A", groups: ["g1", "g2"] }, { sid: "C", groups: ["g3"] }] } } } }));
+    const at = (t: number) => Object.fromEntries([...rec.stateAt(t).clients].map(([sid, c]) => [sid, [...c.groups].sort()]));
+    expect(at(3_500)).toEqual({ A: ["g1", "g2"], C: ["g3"] });
+    expect(at(1_700)).toEqual({ A: ["g1", "g2"], C: ["g3"] });
+    expect(at(1_000)).toEqual({ A: ["g1", "g2"], B: ["g1"], C: ["g3"] });
+    expect(at(100)).toEqual({ A: ["g1"], B: ["g1"], C: ["g3"] });
+  });
+});

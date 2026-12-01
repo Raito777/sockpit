@@ -30,6 +30,31 @@ export interface ClientState {
   groups: Set<string>;
 }
 
+/** État des clients et des groupes à un instant (carte rejouée). */
+export interface MembershipState {
+  /** change quand l'état change : la carte ne refait sa disposition que dans ce cas */
+  key: string;
+  clients: Map<string, ClientState>;
+}
+
+const MEMBERSHIP = new Set<ObsEvent["k"]>(["connect", "disconnect", "join", "leave"]);
+/** un point de reprise de l'état des clients toutes les 5 s d'enregistrement */
+const CHECKPOINT_MS = 5_000;
+
+interface Checkpoint {
+  /** heure couverte : tout ce qui précède est appliqué */
+  t: number;
+  /** nombre d'éléments de `timeline` déjà appliqués */
+  n: number;
+  clients: Map<string, ClientState>;
+}
+
+const cloneClients = (m: Map<string, ClientState>) => {
+  const out = new Map<string, ClientState>();
+  for (const [sid, c] of m) out.set(sid, { sid, label: c.label, groups: new Set(c.groups) });
+  return out;
+};
+
 const emptyBucket = (): Bucket => ({ in: 0, out: 0, bcast: 0, deliveries: 0, wire: 0, trigger: 0 });
 
 export class Recording {
@@ -48,6 +73,17 @@ export class Recording {
   private byId = new Map<number, ObsEvent>();
   private effectsOf = new Map<number, ObsEvent[]>();
   private lastSeq = new Map<string, number>();
+  /**
+   * Connexions, départs, entrées et sorties de groupe, triés par heure, et points de reprise de
+   * l'état : de quoi reconstituer qui est dans quel groupe à n'importe quel instant (relecture).
+   */
+  private timeline: ObsEvent[] = [];
+  private checkpoints: Checkpoint[] = [];
+  /** premier point de reprise pris sur un instantané complet (-1 : aucun) */
+  private firstSnapshot = -1;
+  /** change à chaque point de reprise retiré : les clés d'état d'avant ne valent plus */
+  private generation = 0;
+  private stateCache: MembershipState | undefined;
 
   constructor(readonly maxEvents = 500_000) {}
 
@@ -66,11 +102,77 @@ export class Recording {
     for (const e of added) {
       this.events.push(e);
       this.index(e);
+      if (MEMBERSHIP.has(e.k)) this.addToTimeline(e);
     }
     // Les dernières secondes envoyées après un déclenchement sont plus anciennes : rare, on retrie.
     if (added.length && added[0].t < lastT) this.events.sort((a, b) => a.t - b.t);
+    const last = this.events.length ? this.events[this.events.length - 1].t : batch.t;
+    const cp = this.checkpoints[this.checkpoints.length - 1];
+    if (batch.snapshot || !cp || last - cp.t >= CHECKPOINT_MS) {
+      this.checkpoints.push({ t: Math.max(last, cp?.t ?? -Infinity), n: this.timeline.length, clients: cloneClients(this.clients) });
+      if (batch.snapshot && this.firstSnapshot < 0) this.firstSnapshot = this.checkpoints.length - 1;
+    }
     if (this.events.length > this.maxEvents) this.evict(Math.ceil(this.maxEvents / 10));
     return added;
+  }
+
+  /**
+   * Clients et groupes à l'instant `t` : dernier point de reprise avant `t`, puis connexions,
+   * départs, entrées et sorties de groupe jusqu'à `t`. Avant le premier point de reprise : celui-ci.
+   * Le résultat est gardé tant que l'état ne change pas (même clé).
+   */
+  stateAt(t: number): MembershipState {
+    const cps = this.checkpoints;
+    if (!cps.length) return { key: "vide", clients: this.clients };
+    let lo = 0;
+    let hi = cps.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (cps[mid].t <= t) lo = mid + 1;
+      else hi = mid;
+    }
+    // Avant le premier instantané, l'état n'est connu que par ce qui a changé : on part de cet
+    // instantané et on défait, à rebours, les entrées, sorties, connexions et départs jusqu'à `t`.
+    const f = this.firstSnapshot;
+    if (f >= 0 && lo - 1 < f) {
+      const snap = cps[f];
+      const m = Math.min(snap.n, indexAt(this.timeline, t + 1));
+      const key = `${this.generation}:r${f}:${m}`;
+      if (this.stateCache?.key === key) return this.stateCache;
+      const clients = cloneClients(snap.clients);
+      for (let k = snap.n - 1; k >= m; k--) undoMembership(clients, this.timeline[k]);
+      return (this.stateCache = { key, clients });
+    }
+    const i = Math.max(0, lo - 1);
+    const cp = cps[i];
+    let end = cp.n;
+    if (t >= cp.t) {
+      end = Math.max(cp.n, indexAt(this.timeline, t + 1));
+      // indexAt : premier élément ≥ t + 1 ; heures entières en ms
+    }
+    const key = `${this.generation}:${i}:${end}`;
+    if (this.stateCache?.key === key) return this.stateCache;
+    const clients = cloneClients(cp.clients);
+    for (let k = cp.n; k < end; k++) applyMembership(clients, this.timeline[k]);
+    return (this.stateCache = { key, clients });
+  }
+
+  private addToTimeline(e: ObsEvent) {
+    const tl = this.timeline;
+    const lastCp = this.checkpoints[this.checkpoints.length - 1];
+    if ((tl.length && e.t < tl[tl.length - 1].t) || (lastCp && e.t < lastCp.t)) {
+      // Arrivé en retard : rangé à sa place ; les points de reprise postérieurs ne valent plus.
+      const at = indexAt(tl, e.t + 1);
+      tl.splice(at, 0, e);
+      const keep = this.checkpoints.findIndex((c) => c.t > e.t);
+      if (keep >= 0) {
+        this.checkpoints.length = keep;
+        if (this.firstSnapshot >= keep) this.firstSnapshot = -1;
+        this.generation++;
+      }
+    } else {
+      tl.push(e);
+    }
   }
 
   /** Message entrant d'id donné (pour remonter à la cause d'un envoi). */
@@ -191,7 +293,78 @@ export class Recording {
     }
     const first = this.events.length ? Math.floor(this.events[0].t / 1000) : Infinity;
     for (const s of this.buckets.keys()) if (s < first) this.buckets.delete(s);
+    // Points de reprise : on garde le dernier avant le premier événement restant.
+    const firstT = this.events.length ? this.events[0].t : Infinity;
+    let k = 0;
+    while (k + 1 < this.checkpoints.length && this.checkpoints[k + 1].t <= firstT) k++;
+    if (k > 0) {
+      this.checkpoints.splice(0, k);
+      const drop = this.checkpoints[0].n;
+      this.timeline.splice(0, drop);
+      for (const c of this.checkpoints) c.n -= drop;
+      // Le premier point de reprise gardé sert de base : on ne remonte plus avant lui.
+      this.firstSnapshot = Math.max(0, this.firstSnapshot - k);
+      this.generation++;
+    }
   }
+}
+
+/** Applique une connexion, un départ, une entrée ou une sortie de groupe à un état. */
+function applyMembership(clients: Map<string, ClientState>, e: ObsEvent) {
+  switch (e.k) {
+    case "connect":
+      clients.set(e.sid, { sid: e.sid, label: e.label, groups: new Set() });
+      break;
+    case "disconnect":
+      clients.delete(e.sid);
+      break;
+    case "join": {
+      let c = clients.get(e.sid);
+      if (!c) clients.set(e.sid, (c = { sid: e.sid, groups: new Set() }));
+      c.groups.add(e.group);
+      break;
+    }
+    case "leave":
+      clients.get(e.sid)?.groups.delete(e.group);
+      break;
+  }
+}
+
+/** Défait une connexion, un départ, une entrée ou une sortie de groupe (remonter le temps). */
+function undoMembership(clients: Map<string, ClientState>, e: ObsEvent) {
+  switch (e.k) {
+    case "connect":
+      clients.delete(e.sid);
+      break;
+    case "disconnect":
+      // Ses groupes reviennent avec les sorties qui ont précédé son départ (défaites ensuite).
+      if (!clients.has(e.sid)) clients.set(e.sid, { sid: e.sid, groups: new Set() });
+      break;
+    case "join":
+      clients.get(e.sid)?.groups.delete(e.group);
+      break;
+    case "leave": {
+      let c = clients.get(e.sid);
+      if (!c) clients.set(e.sid, (c = { sid: e.sid, groups: new Set() }));
+      c.groups.add(e.group);
+      break;
+    }
+  }
+}
+
+/** Groupes et leurs membres, et clients sans groupe, d'un état. */
+export function groupsOf(clients: Map<string, ClientState>): { groups: Map<string, string[]>; loose: string[] } {
+  const groups = new Map<string, string[]>();
+  const loose: string[] = [];
+  for (const c of clients.values()) {
+    if (c.groups.size === 0) loose.push(c.sid);
+    for (const g of c.groups) {
+      let list = groups.get(g);
+      if (!list) groups.set(g, (list = []));
+      list.push(c.sid);
+    }
+  }
+  return { groups, loose };
 }
 
 /** Premier indice dont l'heure est ≥ t (recherche dichotomique ; `list` triée par `t`). */
