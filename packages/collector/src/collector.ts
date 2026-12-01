@@ -160,7 +160,12 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     storedEvents += batch.events.length;
     evict(now);
     if (sockets.size > 0) outbox.push(batch);
-    record(batch, now);
+    try {
+      record(batch, now);
+    } catch (err) {
+      // Un échec d'écriture des sessions ne doit pas priver le module de sa réponse.
+      app.log.error(err, "enregistrement d'un lot dans les sessions");
+    }
 
     const res: CollectorReply = {};
     if (sockets.size > 0) res.detail = true;
@@ -187,7 +192,11 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
 
   const finish = (id: number, at: number) => {
     active.delete(id);
-    store.finish(id, at);
+    try {
+      store.finish(id, at);
+    } catch (err) {
+      app.log.error(err, "fin d'une session");
+    }
     announce();
   };
 
@@ -238,6 +247,23 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     for (const [id, r] of active) if (now > r.until) finish(id, r.until);
   }, 1_000);
   sessionTimer.unref();
+  // Sessions d'une version précédente (lots seulement) : rangées en arrière-plan, par paquets,
+  // sans bloquer la réception des lots.
+  let backfillTimer: ReturnType<typeof setTimeout> | undefined;
+  const backfill = () => {
+    backfillTimer = undefined;
+    let more = false;
+    try {
+      more = store.backfillStep();
+    } catch (err) {
+      app.log.error(err, "conversion d'une ancienne session");
+    }
+    if (more) {
+      backfillTimer = setTimeout(backfill, 5);
+      backfillTimer.unref();
+    }
+  };
+  backfill();
   const pruneSessions = () => store.prune(Date.now() - retentionMs, maxSessions);
   pruneSessions();
   const pruneTimer = setInterval(pruneSessions, 3600_000);
@@ -360,8 +386,15 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       clearInterval(pump);
       clearInterval(sessionTimer);
       clearInterval(pruneTimer);
+      if (backfillTimer) clearTimeout(backfillTimer);
       const now = Date.now();
-      for (const [id, r] of active) store.finish(id, Math.min(now, r.until));
+      for (const [id, r] of active) {
+        try {
+          store.finish(id, Math.min(now, r.until));
+        } catch (err) {
+          app.log.error(err, "fin d'une session à l'arrêt");
+        }
+      }
       for (const s of sockets) s.close();
       await app.close();
       store.close();
