@@ -29,6 +29,8 @@ async function submit() {
     <form @submit.prevent="submit">
       <h1>Sockpit</h1>
       <p>Ce collecteur est protégé par un mot de passe.</p>
+      <!-- pour les gestionnaires de mots de passe : un seul compte, sans nom d'utilisateur -->
+      <input type="text" name="username" autocomplete="username" value="sockpit" hidden readonly />
       <label>
         Mot de passe
         <input v-model="password" type="password" autocomplete="current-password" autofocus required />

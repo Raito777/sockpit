@@ -49,17 +49,17 @@ describe("connexion au collecteur", () => {
   test("écran de connexion : erreur affichée en texte, « done » après succès", async () => {
     const login = vi.fn(async (p: string) => (p === "bon" ? null : "<b>mot de passe incorrect</b>"));
     const w = mount(LoginForm, { props: { login } });
-    await w.find("input").setValue("faux");
+    await w.find("input[type=password]").setValue("faux");
     await w.find("form").trigger("submit");
     await flushPromises();
     expect(w.find(".error").text()).toBe("<b>mot de passe incorrect</b>");
     expect(w.find(".error b").exists()).toBe(false);
     expect(w.emitted("done")).toBeUndefined();
-    await w.find("input").setValue("bon");
+    await w.find("input[type=password]").setValue("bon");
     await w.find("form").trigger("submit");
     await flushPromises();
     expect(login).toHaveBeenLastCalledWith("bon");
     expect(w.emitted("done")).toHaveLength(1);
-    expect((w.find("input").element as HTMLInputElement).value).toBe("");
+    expect((w.find("input[type=password]").element as HTMLInputElement).value).toBe("");
   });
 });

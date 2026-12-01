@@ -1,0 +1,87 @@
+# Publication, déclenchée par une étiquette v<version> (par exemple v0.1.0) :
+#   - @sockpit/agent sur npm, avec attestation de provenance ;
+#   - l'image sockpit/sockpit sur Docker Hub (amd64 et arm64), étiquetée <version>, <majeure>.<mineure> et latest.
+#
+# Réglages à faire une fois (voir docs/publication.md) :
+#   - npm : « Trusted publisher » de @sockpit/agent = ce dépôt et ce fichier (release.yml), ou un secret NPM_TOKEN ;
+#   - Docker Hub : secrets DOCKERHUB_USERNAME et DOCKERHUB_TOKEN (jeton d'accès « Read & Write »).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Étiquette = version de @sockpit/agent
+        id: version
+        run: |
+          v=$(node -p "require('./packages/agent/package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "étiquette $GITHUB_REF_NAME ≠ version $v de packages/agent/package.json"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+
+  npm:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # provenance et publication sans jeton (trusted publishing)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@^11.5.1
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build -w @sockpit/protocol
+      - run: npm publish -w @sockpit/agent --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  docker:
+    needs: check
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
+        with:
+          images: sockpit/sockpit
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - name: Construire et publier l'image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
