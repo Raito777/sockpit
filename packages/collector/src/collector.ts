@@ -194,7 +194,9 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     }
 
     const res: CollectorReply = {};
-    if (sockets.size > 0) res.detail = true;
+    // Détail tant qu'une page regarde ou qu'un enregistrement est en cours (lancé par l'API ou une
+    // IA, sans page ouverte : sinon le module resterait en veille et la session sans détail).
+    if (sockets.size > 0 || active.size > 0) res.detail = true;
     // Collecteur (re)lancé après le module : l'état complet manque.
     if (unknown && !batch.snapshot) res.snapshot = true;
     const trig = pendingTrigger.get(batch.agent.id);

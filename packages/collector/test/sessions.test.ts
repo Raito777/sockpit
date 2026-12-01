@@ -152,3 +152,16 @@ test("résumé (JSON et Markdown) et export d'une session pour une IA", async ()
     await c.close();
   }
 });
+
+test("enregistrement sans page ouverte : le collecteur demande quand même le détail au module", async () => {
+  const { c, post, api } = await start();
+  try {
+    assert.equal((await post(batch())).json().detail, undefined, "personne ne regarde : veille");
+    const s = (await api("POST", "/api/sessions/record")).json() as SessionInfo;
+    assert.equal((await post(batch())).json().detail, true);
+    await api("POST", `/api/sessions/${s.id}/stop`);
+    assert.equal((await post(batch())).json().detail, undefined, "retour en veille à l'arrêt");
+  } finally {
+    await c.close();
+  }
+});
