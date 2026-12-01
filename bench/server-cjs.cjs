@@ -1,6 +1,6 @@
 /**
- * Faux serveur de jeu écrit en CommonJS (require), sans aucun code pour le visualiseur.
- * Sert à vérifier le chargement au démarrage avec un jeu en require :
+ * Fake game server written in CommonJS (require), without any code for the visualizer.
+ * Used to check startup loading with a game using require:
  *
  *   npm run bench:server:register:cjs
  */
@@ -28,4 +28,4 @@ setInterval(() => {
   for (let i = 0; i < ROOMS; i++) io.to(`room-${i}`).emit("tick", { room: i, t: Date.now() });
 }, 1000);
 
-http.listen(PORT, () => console.log(`[serveur CJS] port ${PORT}, ${ROOMS} rooms, aucun appel au module`));
+http.listen(PORT, () => console.log(`[server CJS] port ${PORT}, ${ROOMS} rooms, no call to the module`));

@@ -1,16 +1,16 @@
 /**
- * Tests du branchement sans code (src/register.ts).
- * Lance de vrais processus Node avec --import, sur un faux paquet socket.io qui a la même
- * structure que le vrai (CommonJS + wrapper ESM, of("/") dans le constructeur, io.adapter()
- * qui remplace les adaptateurs). Le banc d'essai vérifie ensuite avec le vrai Socket.IO.
+ * Tests of the zero-code attach (src/register.ts).
+ * Starts real Node processes with --import, on a fake socket.io package with the same
+ * structure as the real one (CommonJS + ESM wrapper, of("/") in the constructor, io.adapter()
+ * that replaces the adapters). The benchmark then checks with the real Socket.IO.
  */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeGame, runGame } from "./helpers.js";
 
-// Le "jeu" : aucune ligne pour le visualiseur. Il remplace l'adaptateur après la création,
-// remplit socket.data.name dans son gestionnaire de connexion, puis diffuse vers une room.
+// The "game": not a single line for the visualizer. It replaces the adapter after creation,
+// fills socket.data.name in its connection handler, then broadcasts to a room.
 const GAME_BODY = String.raw`
 class CustomAdapter extends Adapter {}
 const io = new Server();
@@ -36,21 +36,21 @@ setTimeout(() => {
 const dir = makeGame(GAME_BODY);
 
 for (const file of ["game.mjs", "game.cjs"]) {
-  test(`branchement sans code, jeu en ${file.endsWith(".mjs") ? "import" : "require"}`, async () => {
+  test(`zero-code attach, game using ${file.endsWith(".mjs") ? "import" : "require"}`, async () => {
     const { code, stdout, stderr, events } = await runGame(dir, file, { SOCKPIT_LABEL: "data.name", SOCKPIT_MODE: "detail", SOCKPIT_GROUP_NAMES: "clear" });
     assert.equal(code, 0, stderr);
     assert.match(stdout, /\[sockpit\] observation active/);
     const connect = events.find((e) => e.k === "connect");
-    assert.equal(connect?.k === "connect" && connect.label, "Alice", "nom lu via SOCKPIT_LABEL");
+    assert.equal(connect?.k === "connect" && connect.label, "Alice", "name read via SOCKPIT_LABEL");
     assert.ok(events.some((e) => e.k === "join" && e.group === "room-1"));
     const bcast = events.find((e) => e.k === "bcast");
-    assert.ok(bcast && bcast.k === "bcast", "diffusion vue malgré io.adapter() appelé après le branchement");
+    assert.ok(bcast && bcast.k === "bcast", "broadcast seen even though io.adapter() was called after attaching");
     assert.deepEqual([bcast.ev, bcast.groups, bcast.n], ["state", ["room-1"], 1]);
-    assert.equal(events.filter((e) => e.k === "out").length, 0, "pas de double comptage pendant la diffusion");
+    assert.equal(events.filter((e) => e.k === "out").length, 0, "no double counting during the broadcast");
   });
 }
 
-test("sans SOCKPIT_URL, le fichier ne fait rien", async () => {
+test("without SOCKPIT_URL, the file does nothing", async () => {
   const { code, stdout, events } = await runGame(dir, "game.mjs", { SOCKPIT_URL: "" });
   assert.equal(code, 0);
   assert.doesNotMatch(stdout, /observation active/);

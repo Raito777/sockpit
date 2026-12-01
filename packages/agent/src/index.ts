@@ -1,14 +1,14 @@
 /**
- * Sockpit — module d'observation (agent) pour un serveur Socket.IO.
+ * Sockpit — observation module (agent) for a Socket.IO server.
  *
  *   import { observe } from "@sockpit/agent";
  *   const io = new Server(httpServer);
  *   observe(io, { collectorUrl: "http://127.0.0.1:4700/ingest" });
  *
- * Il ne modifie pas la logique du jeu : il écoute les connexions, les entrées et sorties
- * de groupe (rooms), les messages reçus et envoyés, et envoie des lots au collecteur : compteurs en
- * veille, chaque événement quand un administrateur regarde ou après un déclenchement.
- * Aucune dépendance : les types Socket.IO sont décrits structurellement ci-dessous.
+ * It never changes the game's logic: it listens to connections, group (room) joins and leaves,
+ * messages received and sent, and sends batches to the collector: counters while idle,
+ * every event when an admin is watching or after a trigger.
+ * No dependencies: Socket.IO types are described structurally below.
  */
 
 import { Agent as HttpAgent, request as httpRequest } from "node:http";
@@ -51,9 +51,9 @@ interface SocketLike {
   onAnyOutgoing?(fn: AnyFn): unknown;
   offAnyOutgoing?(fn?: AnyFn): unknown;
   on(event: string, fn: AnyFn): unknown;
-  /** Socket.IO 4.x : appelée après les écouteurs onAny, exécute les gestionnaires du jeu. */
+  /** Socket.IO 4.x: called after the onAny listeners, runs the game's handlers. */
   dispatch?(event: unknown[]): unknown;
-  /** Connexion engine.io sous-jacente (partagée par les namespaces d'un même client). */
+  /** Underlying engine.io connection (shared by the namespaces of one client). */
   conn?: ConnLike;
 }
 
@@ -80,88 +80,88 @@ interface ServerLike {
 
 /* ---------- Options ---------- */
 
-/** Réponse du collecteur à un lot (voir CollectorReply), ou rien. */
+/** Collector reply to a batch (see CollectorReply), or nothing. */
 export type TransportReply = void | CollectorReply;
 
 export interface ObserveOptions {
-  /** URL du collecteur. Défaut : $SOCKPIT_URL ou http://127.0.0.1:4700/ingest */
+  /** Collector URL. Default: $SOCKPIT_URL or http://127.0.0.1:4700/ingest */
   collectorUrl?: string;
-  /** En-têtes HTTP en plus (jeton d'accès plus tard). */
+  /** Extra HTTP headers (access token). */
   headers?: Record<string, string>;
-  /** Remplace l'envoi HTTP (tests, autre transport). */
+  /** Replaces the HTTP sender (tests, other transports). */
   transport?: (batch: Batch) => TransportReply | Promise<TransportReply>;
-  /** Namespaces observés. Défaut : ["/"]. "*" = tous, y compris ceux créés plus tard. */
+  /** Observed namespaces. Default: ["/"]. "*" = all, including those created later. */
   namespaces?: string[] | "*";
-  /** Nom lisible d'un joueur, par exemple socket.data.name. Absent par défaut : joueurs anonymes. */
+  /** Readable player name, e.g. socket.data.name. Unset by default: players stay anonymous. */
   label?: (socket: SocketLike) => string | undefined;
   /**
-   * Noms des groupes (rooms) : "anonymous" (défaut) les remplace par une empreinte (HMAC à sel
-   * aléatoire, stable pendant la vie du processus) ; "clear" les envoie tels quels.
+   * Group (room) names: "anonymous" (default) replaces them with a fingerprint (HMAC with a random
+   * salt, stable for the life of the process); "clear" sends them as is.
    */
   groupNames?: "anonymous" | "clear";
-  /** Intervalle d'envoi des lots. Défaut : 100 ms. */
+  /** Batch send interval. Default: 100 ms. */
   flushIntervalMs?: number;
-  /** Intervalle des instantanés joueurs/groupes. Défaut : 10 000 ms. */
+  /** Player/group snapshot interval. Default: 10,000 ms. */
   snapshotIntervalMs?: number;
   /**
-   * Délai minimal entre deux instantanés réclamés par le collecteur (ou après une panne).
-   * Un collecteur défaillant ou malveillant ne peut pas en forcer un à chaque lot. Défaut : 1 000 ms.
+   * Minimum delay between two snapshots requested by the collector (or after an outage).
+   * A faulty or malicious collector cannot force one on every batch. Default: 1,000 ms.
    */
   minSnapshotIntervalMs?: number;
-  /** Taille maximale du tampon ; au-delà, les événements sont perdus et comptés. Défaut : 100 000. */
+  /** Maximum buffer size; beyond it, events are dropped and counted. Default: 100,000. */
   maxBuffer?: number;
-  /** "estimate" (défaut) ou "off" pour ne pas calculer la taille. */
+  /** "estimate" (default) or "off" to skip size computation. */
   size?: "estimate" | "off";
-  /** Identifiant de ce serveur. Défaut : hostname:pid. */
+  /** Identifier of this server. Default: hostname:pid. */
   id?: string;
   /**
-   * "auto" (défaut) : veille légère jusqu'à ce que le collecteur demande le détail.
-   * "detail" : chaque événement est toujours envoyé (tests, usage explicite).
+   * "auto" (default): light idle mode until the collector asks for detail.
+   * "detail": every event is always sent (tests, explicit use).
    */
   mode?: "auto" | "detail";
-  /** Intervalle des compteurs, et des lots en veille. Défaut : 1 000 ms. */
+  /** Counter interval, and batch interval while idle. Default: 1,000 ms. */
   countersIntervalMs?: number;
-  /** Nombre maximal de types d'événement comptés par fenêtre ; au-delà : "(autre)". Défaut : 200. */
+  /** Maximum number of event types counted per window; beyond it: "(other)". Default: 200. */
   maxTypes?: number;
   /**
-   * Tampon des dernières secondes, gardé en mémoire en veille sans rien envoyer, pour
-   * l'enregistrement déclenché par une erreur. false = désactivé.
-   * Défaut : 30 000 ms, borné à 16 Mo (estimation de l'empreinte mémoire des événements).
+   * Buffer of the last seconds, kept in memory while idle without sending anything, for
+   * error-triggered recording. false = disabled.
+   * Default: 30,000 ms, capped at 16 MB (estimated memory footprint of the events).
    */
   recent?: false | { ms?: number; maxBytes?: number };
-  /** Durée d'envoi du détail après un déclenchement. Défaut : 30 000 ms. */
+  /** How long detail is sent after a trigger. Default: 30,000 ms. */
   recordMs?: number;
   /**
-   * Écriture sur le réseau (prototype) : signale les paquets qui ont attendu au moins `slowMs` dans
-   * la file d'envoi d'un client avant d'être écrits, et ceux jamais écrits à sa déconnexion.
-   * Défaut : { slowMs: 50 }. false = désactivé.
+   * Written to the network (prototype): reports packets that waited at least `slowMs` in a
+   * client's send queue before being written, and those never written when it disconnects.
+   * Default: { slowMs: 50 }. false = disabled.
    */
   wire?: false | { slowMs?: number };
   /**
-   * Lien cause → effet : chaque envoi porte l'`id` du message entrant dont le gestionnaire l'a
-   * produit, même après un await (AsyncLocalStorage). Défaut : true.
+   * Cause → effect link: each send carries the `id` of the incoming message whose handler
+   * produced it, even after an await (AsyncLocalStorage). Default: true.
    */
   cause?: boolean;
   /**
-   * Plafond de coût du module, en part d'un cœur (0.03 = 3 %). Le module estime son propre coût
-   * (temps passé dans ses écouteurs, mesuré sur un appel sur 32, et dans la préparation des lots)
-   * sur une fenêtre glissante de `windowMs`. Au-delà du plafond, il désactive d'abord l'écriture
-   * sur le réseau (ses écouteurs, appelés à chaque paquet, sont ce qui coûte), puis le lien
-   * cause → effet, et le signale dans les compteurs (`load`).
-   * Il les rétablit, dans l'ordre inverse, quand son coût repasse sous la moitié du plafond depuis
-   * au moins `holdMs` (doublé à chaque rechute, 10 minutes au plus).
-   * Défaut : { maxCpu: 0.03, windowMs: 5 000, holdMs: 30 000 }. false = pas de plafond.
+   * Cost ceiling of the module, as a share of one core (0.03 = 3%). The module estimates its own cost
+   * (time spent in its listeners, measured on one call in 32, and in batch preparation)
+   * over a sliding window of `windowMs`. Above the ceiling, it first disables network write
+   * tracking (its listeners, called on every packet, are what costs), then the
+   * cause → effect link, and reports it in the counters (`load`).
+   * It restores them, in reverse order, once its cost has stayed below half the ceiling for
+   * at least `holdMs` (doubled on each relapse, 10 minutes at most).
+   * Default: { maxCpu: 0.03, windowMs: 5,000, holdMs: 30,000 }. false = no ceiling.
    */
   budget?: false | { maxCpu?: number; windowMs?: number; holdMs?: number };
-  /** Déclenchements automatiques. */
+  /** Automatic triggers. */
   triggers?: {
-    /** Exception non captée et promesse rejetée non gérée. Défaut : true. */
+    /** Uncaught exception and unhandled promise rejection. Default: true. */
     errors?: boolean;
-    /** Message plus gros que cette taille estimée (octets). Défaut : 512 Kio. false = désactivé. */
+    /** Message larger than this estimated size (bytes). Default: 512 KiB. false = disabled. */
     maxMessageBytes?: number | false;
     /**
-     * Rafale de déconnexions anormales (délai de ping dépassé, transport fermé ou en erreur) :
-     * au moins `min` dans `windowMs`, et au moins `ratio` des joueurs. Défaut : 20 en 5 s et 10 %.
+     * Burst of abnormal disconnections (ping timeout, transport closed or errored):
+     * at least `min` within `windowMs`, and at least `ratio` of the players. Default: 20 in 5 s and 10%.
      */
     disconnectBurst?: false | { windowMs?: number; min?: number; ratio?: number };
   };
@@ -174,55 +174,55 @@ export interface ObserverStats {
   batchesFailed: number;
   buffered: number;
   mode: AgentMode;
-  /** événements gardés dans le tampon des dernières secondes, et leur empreinte estimée */
+  /** events kept in the last-seconds buffer, and their estimated footprint */
   recent: number;
   recentBytes: number;
-  /** enregistrements déclenchés, et déclenchements ignorés (trop nombreux pendant un enregistrement) */
+  /** triggered recordings, and ignored triggers (too many during one recording) */
   triggers: number;
   triggersSuppressed: number;
-  /** coût estimé du module sur la dernière fenêtre (% d'un cœur), et fonctions coupées par le plafond */
+  /** estimated module cost over the last window (% of one core), and features cut by the ceiling */
   cpu: number;
   shed: Shed[];
 }
 
 export interface Observer {
   stats(): ObserverStats;
-  /** Envoie immédiatement ce qui est en tampon. */
+  /** Sends whatever is buffered right away. */
   flush(): Promise<void>;
-  /** Déclenche un enregistrement : envoi des dernières secondes, puis du détail. */
+  /** Triggers a recording: sends the last seconds, then detail. */
   trigger(reason: string, source?: TriggerSource): void;
-  /** Détache le module et envoie le dernier lot. */
+  /** Detaches the module and sends the last batch. */
   stop(): Promise<void>;
 }
 
 /* ---------- Module ---------- */
 
-/** Serveurs déjà observés : un second branchement renvoie le même observateur. */
+/** Servers already observed: a second attach returns the same observer. */
 const active = new WeakMap<object, Observer>();
 
 /**
- * Déclenche un enregistrement sur tous les serveurs observés de ce processus.
- * Sans dépendance au module, le jeu peut aussi écrire : process.emit("sockpit:trigger", "raison").
+ * Triggers a recording on every observed server of this process.
+ * Without depending on the module, the game can also write: process.emit("sockpit:trigger", "reason").
  */
 export function trigger(reason: string): void {
   (process as NodeJS.EventEmitter).emit(TRIGGER_EVENT, reason);
 }
 
-/* Écouteurs de processus partagés par tous les observateurs : un seul de chaque, quel que soit
-   le nombre de serveurs (évite l'avertissement MaxListenersExceeded de Node). */
+/* Process listeners shared by all observers: only one of each, whatever the number
+   of servers (avoids Node's MaxListenersExceeded warning). */
 type CrashHandler = (err: unknown, origin: string) => void;
 type TriggerHandler = (reason: string) => void;
 const crashHandlers = new Set<CrashHandler>();
 const triggerHandlers = new Set<TriggerHandler>();
 const TRIGGER_EVENT = "sockpit:trigger";
 
-// Appelés depuis process.emit : une erreur ici remonterait au jeu (ou gênerait son arrêt).
+// Called from process.emit: an error here would reach the game (or get in the way of its exit).
 function onProcessCrash(err: unknown, origin: string) {
   for (const h of crashHandlers) {
     try {
       h(err, origin);
     } catch {
-      /* ne jamais gêner l'arrêt du processus */
+      /* never get in the way of the process exiting */
     }
   }
 }
@@ -231,15 +231,15 @@ function onProcessTrigger(reason: unknown) {
     try {
       h(String(reason));
     } catch {
-      /* ne jamais casser le jeu */
+      /* never break the game */
     }
   }
 }
 function addProcessHandlers(crash: CrashHandler | undefined, trig: TriggerHandler): () => void {
-  // uncaughtExceptionMonitor ne change pas le comportement de Node : l'exception reste non captée
-  // et le processus s'arrête comme sans le module. Une promesse rejetée sans écouteur
-  // « unhandledRejection » du jeu y arrive aussi (origin = "unhandledRejection", Node ≥ 15).
-  // On n'écoute jamais uncaughtException ni unhandledRejection : leur seule présence change Node.
+  // uncaughtExceptionMonitor does not change Node's behavior: the exception stays uncaught
+  // and the process exits as it would without the module. A rejected promise with no
+  // "unhandledRejection" listener in the game ends up here too (origin = "unhandledRejection", Node ≥ 15).
+  // Never listen to uncaughtException or unhandledRejection: their mere presence changes Node.
   if (crash) {
     if (crashHandlers.size === 0) process.on("uncaughtExceptionMonitor", onProcessCrash);
     crashHandlers.add(crash);
@@ -253,14 +253,14 @@ function addProcessHandlers(crash: CrashHandler | undefined, trig: TriggerHandle
   };
 }
 
-/** Vrai si ce serveur est déjà observé (par observe() ou par le chargement au démarrage). */
+/** True if this server is already observed (by observe() or by startup loading). */
 export function isObserved(server: object): boolean {
   return active.has(server);
 }
 
 /**
- * Branche le module sur un serveur Socket.IO 4.x (le `io` de `new Server(...)`).
- * Appelé deux fois sur le même serveur, il renvoie l'observateur existant (pas de double comptage).
+ * Attaches the module to a Socket.IO 4.x server (the `io` from `new Server(...)`).
+ * Called twice on the same server, it returns the existing observer (no double counting).
  */
 export function observe(server: { of(name: string): unknown }, options: ObserveOptions = {}): Observer {
   const existing = active.get(server);
@@ -286,20 +286,20 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     windowMs: options.budget?.windowMs ?? 5_000,
     holdMs: options.budget?.holdMs ?? 30_000,
   };
-  // Connexions engine.io déjà suivies (une connexion porte un socket par namespace).
+  // engine.io connections already tracked (one connection carries one socket per namespace).
   const wired = new WeakSet<object>();
   const unwritten = new WeakMap<object, () => number>();
   let wireStats = { delayed: 0, maxWaitMs: 0, unsent: 0 };
-  // Horloge grossière (10 ms) pour l'écriture sur le réseau : appelée à chaque paquet, Date.now()
-  // y coûterait plus que la précision n'apporte (seuil par défaut : 50 ms).
+  // Coarse clock (10 ms) for network writes: called on every packet, Date.now()
+  // would cost more than the precision is worth (default threshold: 50 ms).
   let coarseNow = Date.now();
   let inSeq = 0;
-  // Fonctions coupées par le plafond de coût (voir « Plafond de coût »).
+  // Features cut by the cost ceiling (see "Cost ceiling").
   let causeOn = causes !== undefined;
   let wireOn = slowWriteMs !== Infinity;
-  /** Branchements « écrit sur le réseau » de chaque connexion, pour les couper et les rétablir. */
+  /** "Written to the network" hooks of each connection, to cut and restore them. */
   const wireLinks = new Set<{ on(): void; off(): void }>();
-  /** Ajoute le lien vers le message entrant en cours de traitement, s'il y en a un. */
+  /** Adds the link to the incoming message being handled, if any. */
   const withCause = (e: ObsEvent): ObsEvent => {
     const c = causeOn ? causes?.getStore() : undefined;
     if (c !== undefined) (e as { cause?: number }).cause = c;
@@ -325,7 +325,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   let seq = 0;
   let inFlight = false;
   let lastSnapshot = 0;
-  // Instantané réclamé (collecteur ou panne) et date du dernier instantané réclamé envoyé.
+  // Requested snapshot (collector or outage) and time the last requested snapshot was sent.
   let snapshotWanted = false;
   let lastForcedSnapshot = -Infinity;
   const stats = { events: 0, dropped: 0, batchesSent: 0, batchesFailed: 0, triggers: 0, triggersSuppressed: 0 };
@@ -335,11 +335,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   let stopped = false;
   let detail = fixedDetail;
   let collectorDetail = false;
-  // Enregistrement en cours après un déclenchement : détail envoyé jusqu'à cette date.
+  // Recording in progress after a trigger: detail sent until this time.
   let recordingUntil = 0;
   let triggersInRecording = 0;
 
-  /* ----- Tampon des dernières secondes (veille) ----- */
+  /* ----- Last-seconds buffer (idle) ----- */
 
   let ring: ObsEvent[] = [];
   let ringStart = 0;
@@ -350,7 +350,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       ringBytes -= eventCost(ring[ringStart]);
       ring[ringStart++] = undefined as unknown as ObsEvent;
     }
-    // Compactage amorti : la tête du tableau est libérée par moitié.
+    // Amortized compaction: the head of the array is released by halves.
     if (ringStart > 1024 && ringStart * 2 > ring.length) {
       ring = ring.slice(ringStart);
       ringStart = 0;
@@ -372,20 +372,20 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     return out;
   };
 
-  /* ----- Compteurs (veille comme détail) ----- */
+  /* ----- Counters (idle and detail) ----- */
 
-  // sens → nom d'événement → compteur. Remis à zéro à chaque envoi de compteurs.
+  // direction → event name → counter. Reset each time counters are sent.
   let byDir = { in: new Map<string, TypeCounter>(), out: new Map<string, TypeCounter>(), bcast: new Map<string, TypeCounter>() };
   let typeCount = 0;
   let countersFrom = Date.now();
-  // Le premier lot part tout de suite : le collecteur peut demander le détail sans attendre.
+  // The first batch leaves immediately: the collector can ask for detail without waiting.
   let lastCountersSent = -Infinity;
 
   const count = (dir: TypeCounter["dir"], ev: string, bytes: number, deliveries: number) => {
     const map = byDir[dir];
     let c = map.get(ev);
     if (!c) {
-      // Les noms d'événement viennent des clients : leur nombre est plafonné.
+      // Event names come from clients: their number is capped.
       if (typeCount >= maxTypes) ev = OTHER;
       c = map.get(ev);
       if (!c) {
@@ -408,10 +408,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       try {
         players += nsp.sockets.size;
         const adapter = nsp.adapter;
-        // La room personnelle de chaque socket porte son id : elle n'est pas un groupe.
+        // Each socket's personal room carries its id: it is not a group.
         for (const [room, members] of adapter.rooms) if (members.size > 0 && !adapter.sids.has(room)) groups++;
       } catch {
-        /* état illisible : compteurs partiels */
+        /* unreadable state: partial counters */
       }
     }
     const counters: Counters = { from: countersFrom, to: now, players, groups, types };
@@ -437,7 +437,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     else if (e.k === "out") count("out", e.ev ?? UNNAMED, e.bytes, 1);
     else if (e.k === "bcast") count("bcast", e.ev ?? UNNAMED, e.bytes, e.n);
     if (!detail) {
-      // Veille : seuls les compteurs partent ; le détail reste quelques secondes en mémoire.
+      // Idle: only counters leave; detail stays in memory for a few seconds.
       if (recentMs > 0) remember(e);
     } else if (buffer.length >= maxBuffer) {
       dropped++;
@@ -446,22 +446,22 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       buffer.push(e);
     }
     if ((e.k === "in" || e.k === "out" || e.k === "bcast") && e.bytes > maxMessageBytes) {
-      fire("anomaly", `message trop gros : ${e.k} « ${e.ev ?? UNNAMED} », ${e.bytes} octets estimés`);
+      fire("anomaly", `message too large: ${e.k} "${e.ev ?? UNNAMED}", ${e.bytes} bytes estimated`);
     }
   };
 
-  /* ----- Déclenchement d'un enregistrement ----- */
+  /* ----- Triggering a recording ----- */
 
   /**
-   * Envoie les dernières secondes gardées en mémoire, puis le détail pendant recordMs.
-   * `sync` : le processus va s'arrêter (exception non captée) ; envoi synchrone, au mieux.
+   * Sends the last seconds kept in memory, then detail for recordMs.
+   * `sync`: the process is about to exit (uncaught exception); synchronous best-effort send.
    */
   const fire = (source: TriggerSource, reason: string, sync = false) => {
     if (stopped) return;
     const now = Date.now();
     const e: ObsEvent = { k: "trigger", t: now, source, reason: clip(reason, MAX_REASON_LENGTH) };
     if (now < recordingUntil) {
-      // Déjà en enregistrement : le déclenchement est noté, sans recommencer (nombre plafonné).
+      // Already recording: the trigger is noted, without restarting (capped count).
       if (triggersInRecording++ < MAX_TRIGGERS_PER_RECORDING) push(e);
       else stats.triggersSuppressed++;
       if (sync) sendNowSync();
@@ -473,7 +473,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     if (!detail) {
       const history = takeRecent(now);
       history.push(e);
-      // Le tampon peut encore contenir la fin d'un enregistrement précédent (plus ancienne).
+      // The buffer may still hold the end of a previous (older) recording.
       buffer = buffer.length ? buffer.concat(history) : history;
       setDetail(true);
     } else {
@@ -483,7 +483,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     else void flush();
   };
 
-  /** Envoi synchrone de tout le tampon, au moment d'un arrêt du processus. */
+  /** Synchronous send of the whole buffer, when the process is exiting. */
   const sendNowSync = () => {
     try {
       const batch: Batch = {
@@ -494,22 +494,22 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       if (options.transport) void Promise.resolve(options.transport(batch)).catch(() => {});
       else http!.sendSync(batch);
     } catch {
-      /* au mieux */
+      /* best effort */
     }
   };
 
   const onCrash: CrashHandler = (err, origin) => {
     try {
-      // Le jeu a son propre écouteur uncaughtException : le processus continue, envoi normal.
+      // The game has its own uncaughtException listener: the process keeps running, normal send.
       const exits = process.listenerCount("uncaughtException") === 0;
       fire(origin === "unhandledRejection" ? "rejection" : "error", describeError(err), exits);
     } catch {
-      /* ne jamais gêner l'arrêt du processus */
+      /* never get in the way of the process exiting */
     }
   };
   cleanups.push(addProcessHandlers(watchErrors ? onCrash : undefined, (reason) => fire("game", reason)));
 
-  /* ----- Rafale de déconnexions anormales ----- */
+  /* ----- Burst of abnormal disconnections ----- */
 
   let abnormal: number[] = [];
   const onDisconnectReason = (reason: string) => {
@@ -523,15 +523,15 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     if (abnormal.length < burst.ratio * (players + abnormal.length)) return;
     const n = abnormal.length;
     abnormal = [];
-    fire("anomaly", `rafale de déconnexions : ${n} en ${burst.windowMs / 1000} s (${reason})`);
+    fire("anomaly", `disconnection burst: ${n} in ${burst.windowMs / 1000} s (${reason})`);
   };
 
-  /* ----- Plafond de coût ----- */
+  /* ----- Cost ceiling ----- */
 
-  // Le module mesure le temps passé dans ses écouteurs sur un appel sur SAMPLE_EVERY (deux lectures
-  // d'horloge par appel mesuré), et en entier celui de la préparation des lots (peu nombreux).
-  // Ce qui n'est pas mesuré : le coût du lien cause → effet réparti dans les promesses du jeu
-  // (AsyncLocalStorage), l'appel des écouteurs par les EventEmitter, l'écriture sur la socket HTTP.
+  // The module measures the time spent in its listeners on one call in SAMPLE_EVERY (two clock
+  // reads per measured call), and batch preparation in full (few calls).
+  // Not measured: the cost of the cause → effect link spread across the game's promises
+  // (AsyncLocalStorage), listener dispatch by EventEmitters, writes to the HTTP socket.
   let calls = 0;
   let sampledCalls = 0;
   let sampledMs = 0;
@@ -546,11 +546,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
   const shedList = (): Shed[] => SHED_ORDER.slice(0, shedLevel).filter((f) => (f === "cause" ? causes !== undefined : slowWriteMs !== Infinity));
 
-  /** Coupe (true) ou rétablit (false) une fonction coûteuse. */
+  /** Cuts (true) or restores (false) a costly feature. */
   const applyShed = (feature: Shed, off: boolean) => {
     if (feature === "cause" && causes) {
       causeOn = !off;
-      // Sans contexte actif, AsyncLocalStorage ne suit plus les promesses (rétabli par run()).
+      // With no active context, AsyncLocalStorage stops tracking promises (restored by run()).
       if (off) causes.disable();
     } else if (feature === "wire" && slowWriteMs !== Infinity) {
       wireOn = !off;
@@ -559,7 +559,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
   };
 
-  /** Appelé environ une fois par seconde : estime le coût et coupe ou rétablit. */
+  /** Called about once per second: estimates the cost and cuts or restores. */
   const evaluateLoad = () => {
     if (!budget) return;
     const now = performance.now();
@@ -580,10 +580,10 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
     if (span <= 0) return;
     lastLoad = total / span;
-    // Fenêtre incomplète (démarrage, ou juste après un changement) : on attend.
+    // Incomplete window (startup, or right after a change): wait.
     if (span < budget.windowMs) return;
     if (lastLoad > budget.maxCpu && shedLevel < SHED_ORDER.length) {
-      // Rechute peu après un rétablissement : on attendra plus longtemps la prochaine fois.
+      // Relapse shortly after a restore: wait longer next time.
       if (now - lastRestore < holdMs + budget.windowMs) holdMs = Math.min(holdMs * 2, MAX_HOLD_MS);
       applyShed(SHED_ORDER[shedLevel++], true);
       lastShedChange = now;
@@ -595,7 +595,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
   };
 
-  /** Mesure un appel sur SAMPLE_EVERY de l'écouteur. */
+  /** Measures one listener call in SAMPLE_EVERY. */
   const timed = <F extends AnyFn>(fn: F): F => {
     if (!budget) return fn;
     return ((...args: any[]) => {
@@ -604,8 +604,8 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       try {
         return fn(...args);
       } finally {
-        // Un appel mesuré compte pour SAMPLE_EVERY : une pause du ramasse-miettes tombée dedans
-        // serait multipliée d'autant. Un écouteur du module prend quelques microsecondes : on borne.
+        // A measured call counts for SAMPLE_EVERY: a GC pause landing in it would be
+        // multiplied as much. A module listener takes a few microseconds: cap it.
         sampledMs += Math.min(performance.now() - t0, MAX_SAMPLE_MS);
         sampledCalls++;
       }
@@ -613,15 +613,15 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   };
 
   /**
-   * Enveloppe un écouteur posé sur le jeu : une erreur du module ne remonte jamais au jeu.
-   * Son coût est mesuré pour le plafond.
+   * Wraps a listener attached to the game: a module error never reaches the game.
+   * Its cost is measured for the ceiling.
    */
   const safe = <F extends AnyFn>(fn: F): F =>
     timed(((...args: any[]) => {
       try {
         fn(...args);
       } catch {
-        /* le module ne doit jamais casser le jeu */
+        /* the module must never break the game */
       }
     }) as F);
 
@@ -636,11 +636,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
   };
 
-  /* ----- Observation d'un namespace ----- */
+  /* ----- Observing a namespace ----- */
 
   /**
-   * Nom d'une room dans le format : un id de socket connecté (room personnelle) désigne un client
-   * et reste tel quel ; un vrai groupe est anonymisé, sauf groupNames: "clear".
+   * Name of a room in the format: the id of a connected socket (personal room) designates a client
+   * and stays as is; a real group is anonymized, unless groupNames: "clear".
    */
   const groupName = (nsp: NamespaceLike, room: unknown): string => {
     const name = String(room);
@@ -661,18 +661,18 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
     const group = (room: unknown) => groupName(nsp, room);
 
-    // Profondeur de diffusion en cours : pendant une diffusion, l'adaptateur appelle les
-    // écouteurs sortants de chaque destinataire. On les ignore, la diffusion compte pour un.
+    // Broadcast depth in progress: during a broadcast, the adapter calls the outgoing
+    // listeners of each recipient. They are ignored; the broadcast counts as one.
     let broadcasting = 0;
 
     const attachSocket = (socket: SocketLike) => {
       const connected: Extract<ObsEvent, { k: "connect" }> = { k: "connect", t: Date.now(), ns, sid: socket.id };
       push(connected);
-      // Le module est branché avant les gestionnaires du jeu : le nom du joueur
-      // (socket.data.name…) n'est connu qu'après eux. On le lit juste après.
+      // The module is attached before the game's handlers: the player's name
+      // (socket.data.name…) is only known after them. It is read right after.
       if (options.label) queueMicrotask(() => { connected.label = safeLabel(socket); });
 
-      // Message entrant en attente de dispatch() : posé par onIn, repris juste après par dispatch.
+      // Incoming message waiting for dispatch(): set by onIn, picked up right after by dispatch.
       let pending: number | undefined;
       const onIn: AnyFn = safe((event: string, ...args: unknown[]) => {
         const e: ObsEvent = { k: "in", t: Date.now(), ns, sid: socket.id, ev: evName(event), bytes: sizeOf([event, ...args]) };
@@ -681,9 +681,9 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       });
       socket.onAny(onIn);
 
-      // Socket.IO appelle les écouteurs onAny puis dispatch(), qui exécute les gestionnaires du jeu
-      // au tick suivant. En exécutant dispatch() dans le contexte du message, tout ce que ses
-      // gestionnaires envoient (même après un await) porte son id.
+      // Socket.IO calls the onAny listeners then dispatch(), which runs the game's handlers
+      // on the next tick. By running dispatch() in the message's context, everything its
+      // handlers send (even after an await) carries its id.
       const originalDispatch = socket.dispatch;
       if (causes && typeof originalDispatch === "function") {
         const store = causes;
@@ -705,18 +705,18 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       });
       socket.onAnyOutgoing?.(onOut);
 
-      // Écriture sur le réseau. engine.io met chaque paquet dans la file de la connexion
-      // (« packetCreate »), la vide vers le transport dès qu'il est libre (« flush »), et le
-      // transport signale « drain » quand le lot est écrit (rappel de ws.send : données acceptées
-      // par le système). Un lot qui met du temps entre sa mise en file et « drain » signale un
-      // client lent ou un réseau saturé.
+      // Network writes. engine.io puts each packet in the connection's queue
+      // ("packetCreate"), flushes it to the transport as soon as it is free ("flush"), and the
+      // transport emits "drain" once the batch is written (ws.send callback: data accepted
+      // by the OS). A batch that takes long between being queued and "drain" signals a
+      // slow client or a saturated network.
       const conn = slowWriteMs !== Infinity ? socket.conn : undefined;
       let wireLink: { on(): void; off(): void } | undefined;
       if (conn && typeof conn.on === "function" && !wired.has(conn)) {
         wired.add(conn);
-        // Appelés pour chaque paquet : nombres seulement (pas d'objet alloué), horloge grossière.
-        let queuedSince = -1; // premier paquet mis en file pendant que le transport était occupé
-        let sendingSince = -1; // lot passé au transport, en attente de « drain »
+        // Called for every packet: numbers only (no allocated object), coarse clock.
+        let queuedSince = -1; // first packet queued while the transport was busy
+        let sendingSince = -1; // batch handed to the transport, waiting for "drain"
         let sendingPackets = 0;
         const onPacket: AnyFn = timed(() => {
           if (queuedSince < 0 && conn.transport && !conn.transport.writable) queuedSince = coarseNow;
@@ -738,15 +738,15 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
           if (waitMs > wireStats.maxWaitMs) wireStats.maxWaitMs = waitMs;
           push({ k: "wire", t: now, ns, sid: socket.id, packets, waitMs });
         });
-        // Le transport change lors d'un passage de polling à WebSocket (« upgrade »).
+        // The transport changes when upgrading from polling to WebSocket ("upgrade").
         let transport: (ConnLike["transport"] & { on?: ConnLike["on"]; off?: ConnLike["off"] }) | undefined;
         const onUpgrade: AnyFn = safe((next: typeof transport) => {
           transport?.off?.("drain", onDrain);
           transport = next;
           transport?.on?.("drain", onDrain);
         });
-        // Branché ou débranché par le plafond de coût (un écouteur appelé à chaque paquet coûte
-        // surtout par son appel : on le retire plutôt que de le laisser ne rien faire).
+        // Attached or detached by the cost ceiling (a listener called on every packet costs
+        // mostly by being called: it is removed rather than left doing nothing).
         let linked = false;
         const link = {
           on() {
@@ -777,14 +777,14 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
           link.off();
           wireLinks.delete(link);
         });
-        // Paquets jamais écrits : encore en file, ou passés au transport sans « drain ».
+        // Packets never written: still queued, or handed to the transport without "drain".
         unwritten.set(conn, () => (Array.isArray(conn.writeBuffer) ? conn.writeBuffer.length : 0) + sendingPackets);
       }
 
       socket.on("disconnect", safe((reason: unknown) => {
         const e: ObsEvent = { k: "disconnect", t: Date.now(), ns, sid: socket.id, reason: String(reason) };
-        // engine.io garde la file d'envoi jusqu'au tick suivant la fermeture : ce qui y reste,
-        // plus le lot passé au transport sans confirmation, n'a jamais été écrit sur le réseau.
+        // engine.io keeps the send queue until the tick after closing: whatever remains there,
+        // plus the batch handed to the transport without confirmation, was never written to the network.
         const count = conn ? unwritten.get(conn) : undefined;
         const unsent = count ? count() : 0;
         if (unsent > 0) {
@@ -810,7 +810,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     cleanups.push(() => nsp.off?.("connection", onConnection));
     for (const socket of nsp.sockets.values()) attachSocket(socket);
 
-    // Diffusions et rooms : tout passe par l'adaptateur du namespace.
+    // Broadcasts and rooms: everything goes through the namespace's adapter.
     const record = (adapter: AdapterLike, packet: any, opts: BroadcastOptions) => {
       const data: unknown[] = Array.isArray(packet?.data) ? packet.data : [];
       const rooms = opts?.rooms ?? new Set<string>();
@@ -830,11 +830,11 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
     const recordTimed = timed(record);
 
-    /** Branche le module sur un adaptateur ; renvoie de quoi le débrancher. */
+    /** Attaches the module to an adapter; returns a way to detach it. */
     const instrumentAdapter = (adapter: AdapterLike): (() => void) => {
       const undo: (() => void)[] = [];
 
-      // Entrées et sorties de room (la room personnelle de chaque socket est ignorée).
+      // Room joins and leaves (each socket's personal room is ignored).
       const onJoin: AnyFn = safe((room: string, sid: string) => {
         if (room !== sid) push(withCause({ k: "join", t: Date.now(), ns, sid, group: group(room) }));
       });
@@ -848,7 +848,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
         adapter.off?.("leave-room", onLeave);
       });
 
-      // Diffusions : on enveloppe broadcast et broadcastWithAck de l'instance d'adaptateur.
+      // Broadcasts: wrap broadcast and broadcastWithAck on the adapter instance.
       for (const method of ["broadcast", "broadcastWithAck"] as const) {
         const original = adapter[method];
         if (typeof original !== "function") continue;
@@ -856,7 +856,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
           try {
             recordTimed(adapter, packet, opts);
           } catch {
-            /* le module ne doit jamais casser le jeu */
+            /* the module must never break the game */
           }
           broadcasting++;
           try {
@@ -873,8 +873,8 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       return () => undo.splice(0).forEach((u) => u());
     };
 
-    // Le jeu peut remplacer l'adaptateur après le branchement (io.adapter(createAdapter(...))
-    // pour Redis) : Socket.IO réassigne alors nsp.adapter. On suit ce remplacement.
+    // The game may replace the adapter after attaching (io.adapter(createAdapter(...))
+    // for Redis): Socket.IO then reassigns nsp.adapter. Follow that replacement.
     let currentAdapter = nsp.adapter;
     let undoAdapter = instrumentAdapter(currentAdapter);
     const descriptor = Object.getOwnPropertyDescriptor(nsp, "adapter");
@@ -898,7 +898,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     }
   };
 
-  /* ----- Namespaces à observer ----- */
+  /* ----- Namespaces to observe ----- */
 
   if (options.namespaces === "*") {
     const existing: Map<string, NamespaceLike> | undefined = (io as any)._nsps;
@@ -911,7 +911,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     for (const name of options.namespaces ?? ["/"]) watchNamespace(io.of(name));
   }
 
-  /* ----- Envoi des lots ----- */
+  /* ----- Sending batches ----- */
 
   const snapshot = (): Snapshot => {
     const namespaces: Snapshot["namespaces"] = {};
@@ -928,20 +928,20 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   };
 
   const flush = async () => {
-    if (inFlight) return; // un seul envoi à la fois ; le tampon continue de se remplir
+    if (inFlight) return; // one send at a time; the buffer keeps filling
     const started = budget ? performance.now() : 0;
     const now = Date.now();
     updateDetail(now);
     const countersDue = now - lastCountersSent >= countersIntervalMs;
-    // L'instantané (liste des joueurs et de leurs groupes) ne part qu'en mode détail.
+    // The snapshot (list of players and their groups) is only sent in detail mode.
     const scheduled = detail && now - lastSnapshot >= snapshotIntervalMs;
     const forced = detail && !scheduled && snapshotWanted && now - lastForcedSnapshot >= minSnapshotIntervalMs;
     const needSnapshot = scheduled || forced;
-    if (!detail && !countersDue) return; // veille : un lot par fenêtre de compteurs
+    if (!detail && !countersDue) return; // idle: one batch per counter window
     if (buffer.length === 0 && dropped === 0 && !needSnapshot && !countersDue) return;
 
-    // Après un déclenchement, le tampon peut contenir des dizaines de milliers d'événements :
-    // envoi par morceaux pour ne pas bloquer la boucle du jeu sur un seul gros JSON.
+    // After a trigger, the buffer may hold tens of thousands of events:
+    // sent in chunks so a single big JSON doesn't block the game's loop.
     let events = buffer;
     if (buffer.length > MAX_BATCH_EVENTS) {
       events = buffer.slice(0, MAX_BATCH_EVENTS);
@@ -965,22 +965,22 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     inFlight = true;
     try {
       const sending = send(batch);
-      // Préparation du lot et sérialisation (synchrone dans l'envoi HTTP) : comptées en entier.
+      // Batch preparation and serialization (synchronous in the HTTP send): counted in full.
       if (budget) directMs += performance.now() - started;
       const reply = await sending;
       stats.batchesSent++;
-      // Collecteur redémarré ou lancé en retard : il demande l'état complet.
+      // Collector restarted or started late: it asks for the full state.
       if (reply && reply.snapshot) snapshotWanted = true;
       collectorDetail = !!(reply && reply.detail);
       updateDetail(Date.now());
       if (reply && typeof reply.trigger === "string") fire("collector", reply.trigger);
     } catch {
-      // Collecteur absent ou lent : le lot est perdu et compté dans le suivant.
+      // Collector missing or slow: the batch is lost and counted in the next one.
       stats.batchesFailed++;
       dropped += batch.dropped + batch.events.length;
       stats.dropped += batch.events.length;
-      snapshotWanted = true; // renvoyer un instantané dès que le collecteur revient
-      collectorDetail = false; // sans collecteur, personne ne regarde
+      snapshotWanted = true; // send a snapshot again as soon as the collector is back
+      collectorDetail = false; // without a collector, nobody is watching
       updateDetail(Date.now());
     } finally {
       inFlight = false;
@@ -989,15 +989,15 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
 
   const updateDetail = (now: number) => setDetail(fixedDetail || collectorDetail || now < recordingUntil);
 
-  /** Passage veille ↔ détail. En entrant en détail, le collecteur a besoin de l'état complet. */
+  /** Switches idle ↔ detail. When entering detail, the collector needs the full state. */
   const setDetail = (next: boolean) => {
     if (next === detail) return;
     detail = next;
-    // En revenant en veille, ce qui reste en tampon (fin d'un enregistrement) part au lot suivant.
+    // When going back to idle, whatever is left in the buffer (end of a recording) leaves with the next batch.
     if (next) {
       snapshotWanted = true;
-      // En détail, tout part au collecteur (qui garde sa boîte noire) : le tampon des dernières
-      // secondes ne sert plus et garderait inutilement plusieurs Mo. Un déclenchement l'a déjà vidé.
+      // In detail mode, everything goes to the collector (which keeps its black box): the last-seconds
+      // buffer is no longer needed and would needlessly hold several MB. A trigger already emptied it.
       ring = [];
       ringStart = 0;
       ringBytes = 0;
@@ -1035,7 +1035,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
       try {
         fire(source, String(reason));
       } catch {
-        /* ne jamais casser le jeu */
+        /* never break the game */
       }
     },
     async stop() {
@@ -1052,12 +1052,12 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   return observer;
 }
 
-/* ---------- Envoi HTTP ---------- */
+/* ---------- HTTP sending ---------- */
 
 /**
- * Client HTTP minimal avec connexion gardée ouverte (keep-alive).
- * Plus léger que fetch : au banc d'essai, fetch coûtait environ 1 point de CPU au pic.
- * Les connexions inactives n'empêchent pas le processus de s'arrêter.
+ * Minimal HTTP client with a kept-alive connection.
+ * Lighter than fetch: on the benchmark, fetch cost about 1 CPU point at peak.
+ * Idle connections don't keep the process from exiting.
  */
 function httpTransport(url: string, headers: Record<string, string>) {
   const target = new URL(url);
@@ -1098,10 +1098,10 @@ function httpTransport(url: string, headers: Record<string, string>) {
     });
 
   /**
-   * Envoi synchrone, réservé à l'arrêt du processus sur une exception non captée : un envoi
-   * asynchrone n'aurait pas le temps d'aboutir. Un petit processus Node fait la requête ;
-   * l'arrêt du jeu est retardé d'au plus SYNC_TIMEOUT_MS. NODE_OPTIONS est vidé pour que
-   * l'enfant ne charge pas le module à son tour.
+   * Synchronous send, reserved for process exit on an uncaught exception: an async
+   * send would not have time to complete. A small Node process makes the request;
+   * the game's exit is delayed by at most SYNC_TIMEOUT_MS. NODE_OPTIONS is cleared so
+   * the child doesn't load the module in turn.
    */
   const sendSync = (batch: Batch) => {
     execFileSync(process.execPath, ["-e", SYNC_SENDER, url, JSON.stringify(headers)], {
@@ -1118,31 +1118,31 @@ function httpTransport(url: string, headers: Record<string, string>) {
 
 /* ---------- Utilitaires ---------- */
 
-/** Libellé regroupant les types d'événement au-delà du plafond. */
-const OTHER = "(autre)";
-/** Libellé des messages sans nom d'événement (WebSocket brut, sources futures). */
-const UNNAMED = "(sans nom)";
-/** Longueur maximale d'un nom d'événement (il vient du client). */
+/** Label grouping event types beyond the ceiling. */
+const OTHER = "(other)";
+/** Label of messages without an event name (raw WebSocket, future sources). */
+const UNNAMED = "(unnamed)";
+/** Maximum length of an event name (it comes from the client). */
 const MAX_EV_LENGTH = 100;
 
-/** Ordre de coupure des fonctions quand le module dépasse son plafond de coût. */
+/** Order in which features are cut when the module exceeds its cost ceiling. */
 const SHED_ORDER: readonly Shed[] = ["wire", "cause"];
-/** Un appel d'écouteur mesuré sur SAMPLE_EVERY (puissance de 2). */
+/** One listener call measured in SAMPLE_EVERY (power of 2). */
 const SAMPLE_EVERY = 32;
-/** Durée maximale retenue pour un appel mesuré (ms). */
+/** Maximum duration kept for a measured call (ms). */
 const MAX_SAMPLE_MS = 0.2;
-/** Attente maximale avant de rétablir une fonction coupée. */
+/** Maximum wait before restoring a cut feature. */
 const MAX_HOLD_MS = 10 * 60_000;
 
-/** Lots plus gros envoyés en plusieurs fois (après un déclenchement). */
+/** Larger batches sent in several parts (after a trigger). */
 const MAX_BATCH_EVENTS = 5_000;
 const MAX_REASON_LENGTH = 200;
 const MAX_TRIGGERS_PER_RECORDING = 100;
 const SYNC_TIMEOUT_MS = 2_000;
-/** Raisons de déconnexion de Socket.IO qui ne viennent ni du client ni du serveur volontairement. */
+/** Socket.IO disconnect reasons that come neither from the client nor deliberately from the server. */
 const ABNORMAL_DISCONNECT = new Set(["ping timeout", "transport close", "transport error", "parse error"]);
 
-/** Script du processus enfant de l'envoi synchrone : lit le lot sur l'entrée standard et le poste. */
+/** Child process script for the synchronous send: reads the batch from stdin and posts it. */
 const SYNC_SENDER = `
 const [url, headers] = process.argv.slice(1);
 const chunks = [];
@@ -1158,8 +1158,8 @@ process.stdin.on("end", () => {
 });`;
 
 /**
- * Empreinte mémoire estimée d'un événement (objet, chaînes), pour borner le tampon en octets.
- * Calée au banc d'essai : ~12 Mo de tas pour 63 000 événements (≈ 200 octets chacun).
+ * Estimated memory footprint of an event (object, strings), to cap the buffer in bytes.
+ * Calibrated on the benchmark: ~12 MB of heap for 63,000 events (≈ 200 bytes each).
  */
 function eventCost(e: ObsEvent): number {
   return e.k === "bcast" ? 220 + (e.groups.length + e.except.length) * 40 : 180;
@@ -1169,10 +1169,10 @@ function clip(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) : s;
 }
 
-/** Nom et message d'une erreur ; jamais la valeur d'un rejet qui n'est pas une erreur (données possibles). */
+/** Name and message of an error; never the value of a rejection that isn't an error (could be data). */
 function describeError(err: unknown): string {
   if (err instanceof Error) return `${err.name}: ${err.message}`;
-  return `valeur rejetée (${err === null ? "null" : typeof err})`;
+  return `rejected value (${err === null ? "null" : typeof err})`;
 }
 
 function evName(event: unknown): string {
@@ -1180,7 +1180,7 @@ function evName(event: unknown): string {
   return s.length > MAX_EV_LENGTH ? s.slice(0, MAX_EV_LENGTH) : s;
 }
 
-/** socket.to(room).emit exclut l'émetteur : une exclusion d'un seul socket connecté le désigne. */
+/** socket.to(room).emit excludes the sender: excluding a single connected socket designates it. */
 function inferSender(except: Set<string>, nsp: NamespaceLike): string {
   if (except.size === 1) {
     const [only] = except;

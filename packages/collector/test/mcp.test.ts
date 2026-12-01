@@ -1,4 +1,4 @@
-/** Serveur MCP du collecteur, essayé avec le client officiel (vrai protocole, HTTP). */
+/** The collector's MCP server, tried with the official client (real protocol, HTTP). */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +20,7 @@ async function start(opts: CollectorOptions = {}) {
   return { c, url, port, connect };
 }
 
-/** Enregistre la petite partie dans une session terminée. */
+/** Records the small game into a finished session. */
 function record(c: Awaited<ReturnType<typeof createCollector>>) {
   const s = c.sessions.create("partie", "manual", T0, null);
   for (const b of scenario()) c.sessions.append(s.id, b, b.t);
@@ -30,7 +30,7 @@ function record(c: Awaited<ReturnType<typeof createCollector>>) {
 
 const json = (r: unknown) => JSON.parse((r as { content: { text: string }[] }).content[0].text);
 
-test("outils en lecture : sessions, résumé, événements, cause, pourquoi pas reçu", async () => {
+test("read tools: sessions, summary, events, cause, why not received", async () => {
   const { c, connect } = await start();
   const client = await connect();
   try {
@@ -43,13 +43,13 @@ test("outils en lecture : sessions, résumé, événements, cause, pourquoi pas 
 
     const list = json(await client.callTool({ name: "list_sessions", arguments: {} }));
     assert.equal(list.sessions[0].id, id);
-    assert.match(list.sessions[0].headline, /score incohérent/);
+    assert.match(list.sessions[0].headline, /inconsistent score/);
 
     const sum = json(await client.callTool({ name: "session_summary", arguments: {} }));
-    assert.equal(sum.session.id, id, "sans numéro : la plus récente");
+    assert.equal(sum.session.id, id, "without a number: the most recent");
     assert.equal(sum.anomalies.wire_delayed, 1);
 
-    // Pages de 5 événements, sans trou ni doublon.
+    // Pages of 5 events, without gaps or duplicates.
     const seen: number[] = [];
     let after: number | undefined;
     for (;;) {
@@ -61,36 +61,36 @@ test("outils en lecture : sessions, résumé, événements, cause, pourquoi pas 
     assert.equal(seen.length, 14);
     assert.equal(new Set(seen).size, 14);
     const forAlice = json(await client.callTool({ name: "query_events", arguments: { client: "alice", kinds: ["in", "bcast"] } }));
-    assert.deepEqual(forAlice.events.map((e: { ev: string }) => e.ev), ["move", "state", "switch"], "par nom lisible : envoyés par A, diffusés par A");
+    assert.deepEqual(forAlice.events.map((e: { ev: string }) => e.ev), ["move", "state", "switch"], "by readable name: sent by A, broadcast by A");
 
     const out = forAlice.events.find((e: { ev: string }) => e.ev === "switch");
     const tr = json(await client.callTool({ name: "trace", arguments: { event_id: out.id } }));
     assert.deepEqual(tr.effects.map((e: { kind: string }) => e.kind), ["leave", "join", "out"]);
 
-    // A a quitté g1 (message « switch ») avant le tick envoyé à g1.
+    // A left g1 (message "switch") before the tick sent to g1.
     const why = json(await client.callTool({ name: "why_not_received", arguments: { client: "alice", ev: "tick", at: "+4", window_s: 1 } }));
     assert.equal(why.verdict, "not_targeted");
     assert.equal(why.sends[0].status, "not_targeted");
-    assert.match(why.sends[0].detail, /visait g1, dont le client était sorti à 2026-12-01T13:00:03.001Z/);
-    assert.ok(why.explanation.some((l: string) => /a quitté g1 .*message « switch » de ce client lui-même/.test(l)), why.explanation.join("\n"));
-    // Sortie hors de la fenêtre : toujours citée.
+    assert.match(why.sends[0].detail, /targeted g1, which the client had left at 2026-12-01T13:00:03.001Z/);
+    assert.ok(why.explanation.some((l: string) => /left g1 .*message "switch" from this client itself/.test(l)), why.explanation.join("\n"));
+    // Leave outside the window: still mentioned.
     const later = json(await client.callTool({ name: "why_not_received", arguments: { client: "alice", ev: "news", at: "+6", window_s: 0.5 } }));
-    assert.ok(later.explanation.some((l: string) => /a quitté g1/.test(l)));
-    // B ne lisait plus : ses 4 paquets jamais écrits couvrent ses derniers envois.
+    assert.ok(later.explanation.some((l: string) => /left g1/.test(l)));
+    // B was no longer reading: its 4 packets never written cover its last sends.
     const stuck = json(await client.callTool({ name: "why_not_received", arguments: { client: "B", ev: "tick", at: "+4", window_s: 0.5 } }));
     assert.equal(stuck.verdict, "never_written");
-    assert.match(stuck.explanation.join(" "), /ne sont jamais partis/);
+    assert.match(stuck.explanation.join(" "), /never went out/);
 
     const self = json(await client.callTool({ name: "why_not_received", arguments: { client: "A", ev: "state", at: T0 + 2001 } }));
     assert.equal(self.verdict, "excluded");
-    assert.match(self.sends[0].detail, /son propre message « move »/);
+    assert.match(self.sends[0].detail, /its own message "move"/);
     const gone = json(await client.callTool({ name: "why_not_received", arguments: { client: "B", ev: "news", at: "+6", window_s: 0.5 } }));
     assert.equal(gone.verdict, "disconnected");
     const got = json(await client.callTool({ name: "why_not_received", arguments: { client: "carol", ev: "tick", at: "+4" } }));
-    assert.equal(got.verdict, "delivered_late", "reçu, avec une écriture retardée juste après");
+    assert.equal(got.verdict, "delivered_late", "received, with a delayed write right after");
     const never = json(await client.callTool({ name: "why_not_received", arguments: { client: "C", ev: "boom", at: "+4" } }));
     assert.equal(never.verdict, "not_sent");
-    assert.match(never.explanation.join(" "), /jamais été envoyé/);
+    assert.match(never.explanation.join(" "), /was never sent/);
     const nobody = json(await client.callTool({ name: "why_not_received", arguments: { client: "zoe", at: "+4" } }));
     assert.equal(nobody.verdict, "unknown_client");
 
@@ -110,7 +110,7 @@ test("outils en lecture : sessions, résumé, événements, cause, pourquoi pas 
   }
 });
 
-test("accès : jeton exigé s'il est défini ; sans jeton, hôtes locaux seulement", async () => {
+test("access: token required if set; without a token, local hosts only", async () => {
   const { c, url, connect } = await start({ mcp: { token: "secret" } });
   try {
     await assert.rejects(connect());
@@ -125,7 +125,7 @@ test("accès : jeton exigé s'il est défini ; sans jeton, hôtes locaux seuleme
     const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } } };
     const headers = { "content-type": "application/json", accept: "application/json, text/event-stream" };
     const evil = await open.c.app.inject({ method: "POST", url: "/mcp", headers: { ...headers, host: "evil.example" }, payload: init });
-    assert.equal(evil.statusCode, 403, "DNS rebinding : nom d'hôte étranger refusé");
+    assert.equal(evil.statusCode, 403, "DNS rebinding: foreign host name refused");
     const local = await open.c.app.inject({ method: "POST", url: "/mcp", headers: { ...headers, host: "localhost:4700" }, payload: init });
     assert.equal(local.statusCode, 200);
     void url;
@@ -140,21 +140,21 @@ test("accès : jeton exigé s'il est défini ; sans jeton, hôtes locaux seuleme
   }
 });
 
-test("outils qui enregistrent : absents par défaut, limités quand ils sont activés", async () => {
+test("recording tools: absent by default, rate-limited when enabled", async () => {
   const { c, connect } = await start({ mcp: { write: true, limits: { recordingsPerHour: 2, triggersPerHour: 1, maxRecordMs: 60_000 } } });
   const client = await connect();
-  const agent = { id: "jeu:1", host: "jeu", pid: 1, lib: "socket.io" };
+  const agent = { id: "game:1", host: "game", pid: 1, lib: "socket.io" };
   let seq = 0;
   const post = (events: Batch["events"] = []) => c.app.inject({ method: "POST", url: "/ingest", payload: { v: 1, agent, seq: seq++, t: Date.now(), mode: "detail", dropped: 0, events } satisfies Batch });
   try {
     const names = (await client.listTools()).tools.map((t) => t.name);
     for (const n of ["start_recording", "stop_recording", "freeze", "trigger"]) assert.ok(names.includes(n), n);
 
-    const started = json(await client.callTool({ name: "start_recording", arguments: { name: "essai IA", seconds: 120 } }));
+    const started = json(await client.callTool({ name: "start_recording", arguments: { name: "AI test", seconds: 120 } }));
     assert.equal(started.session.origin, "mcp");
-    assert.ok(Date.parse(started.ends_at) - Date.now() <= 60_000, "durée bornée par la limite");
+    assert.ok(Date.parse(started.ends_at) - Date.now() <= 60_000, "duration bounded by the limit");
     const twice = await client.callTool({ name: "start_recording", arguments: {} });
-    assert.equal((twice as { isError?: boolean }).isError, true, "un seul à la fois");
+    assert.equal((twice as { isError?: boolean }).isError, true, "only one at a time");
     await post([{ k: "in", t: Date.now(), ns: "/", sid: "A", ev: "move", bytes: 1 }]);
     const stopped = json(await client.callTool({ name: "stop_recording", arguments: {} }));
     assert.equal(stopped.session.events, 1);
@@ -162,13 +162,13 @@ test("outils qui enregistrent : absents par défaut, limités quand ils sont act
     const frozen = json(await client.callTool({ name: "freeze", arguments: { seconds: 10 } }));
     assert.equal(frozen.recordings_left_this_hour, 0);
     const third = await client.callTool({ name: "freeze", arguments: {} });
-    assert.match((third as { content: { text: string }[] }).content[0].text, /limite atteinte : 2 enregistrements par heure/);
+    assert.match((third as { content: { text: string }[] }).content[0].text, /limit reached: 2 recordings per hour/);
 
-    const trig = json(await client.callTool({ name: "trigger", arguments: { reason: "vérifier le lag" } }));
+    const trig = json(await client.callTool({ name: "trigger", arguments: { reason: "check the lag" } }));
     assert.equal(trig.agents, 1);
     const reply = (await post()).json() as { trigger?: string };
-    assert.equal(reply.trigger, "IA : vérifier le lag", "transmis au module au lot suivant");
-    const again = await client.callTool({ name: "trigger", arguments: { reason: "encore" } });
+    assert.equal(reply.trigger, "AI: check the lag", "passed on to the module with the next batch");
+    const again = await client.callTool({ name: "trigger", arguments: { reason: "again" } });
     assert.equal((again as { isError?: boolean }).isError, true);
   } finally {
     await client.close();

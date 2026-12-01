@@ -1,21 +1,21 @@
 /**
- * Accès à la page et à son API (`/api/…`, `/live`).
+ * Access to the page and its API (`/api/…`, `/live`).
  *
- * Deux régimes :
+ * Two modes:
  *
- * - **Sans mot de passe** (par défaut) : seuls les noms d'hôte locaux sont acceptés (`localhost`,
- *   `127.0.0.1`, `[::1]`, plus `allowedHosts`). Une page ouverte par l'adresse réseau de la machine,
- *   ou un site qui se fait passer pour `localhost` (DNS rebinding), est refusée. Convient au poste
- *   du développeur et à l'image Docker publiée sur 127.0.0.1.
- * - **Avec mot de passe** (`SOCKPIT_PASSWORD`) : écran de connexion, puis cookie de session
- *   (`HttpOnly`, `SameSite=Strict`, `Secure` en HTTPS), valable 7 jours, gardé en mémoire
- *   (un redémarrage du collecteur déconnecte). Tentatives limitées par adresse.
+ * - **Without a password** (default): only local host names are accepted (`localhost`,
+ *   `127.0.0.1`, `[::1]`, plus `allowedHosts`). A page opened through the machine's network address,
+ *   or a site pretending to be `localhost` (DNS rebinding), is refused. Fits a developer's
+ *   machine and the Docker image published on 127.0.0.1.
+ * - **With a password** (`SOCKPIT_PASSWORD`): login screen, then a session cookie
+ *   (`HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS), valid for 7 days, kept in memory
+ *   (restarting the collector logs everyone out). Attempts are limited per address.
  *
- * Dans les deux cas, une requête qui porte un `Origin` différent de l'hôte est refusée : un autre
- * site ne peut ni appeler l'API (CSRF) ni ouvrir `/live` (WebSocket) avec le cookie de la page.
+ * In both cases, a request carrying an `Origin` different from the host is refused: another
+ * site can neither call the API (CSRF) nor open `/live` (WebSocket) with the page's cookie.
  *
- * `/ingest` (jeton du module) et `/mcp` (jeton des IA) ont leurs propres protections. La page
- * compilée elle-même (fichiers statiques) reste servie à tous : elle ne contient aucune donnée.
+ * `/ingest` (module token) and `/mcp` (AI token) have their own protections. The built
+ * page itself (static files) is served to everyone: it contains no data.
  */
 
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
@@ -23,13 +23,13 @@ import { promisify } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 
 export interface AuthOptions {
-  /** mot de passe de la page ; absent = noms d'hôte locaux seulement */
+  /** page password; unset = local host names only */
   password?: string;
-  /** noms d'hôte acceptés en plus des noms locaux (sans mot de passe) */
+  /** host names accepted in addition to local names (without a password) */
   allowedHosts?: string[];
-  /** durée d'une connexion. Défaut : 7 jours. */
+  /** login duration. Default: 7 days. */
   sessionMs?: number;
-  /** échecs de connexion tolérés par adresse et par quart d'heure. Défaut : 5. */
+  /** failed logins tolerated per address per quarter hour. Default: 5. */
   maxFailures?: number;
 }
 
@@ -38,12 +38,12 @@ const scryptAsync = promisify(scrypt);
 export const COOKIE = "sockpit_session";
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]", "::1"];
 const FAILURE_WINDOW_MS = 15 * 60_000;
-/** au-delà, tous les essais sont refusés pendant la fenêtre (attaque répartie sur beaucoup d'adresses) */
+/** beyond this, every attempt is refused for the window (attack spread over many addresses) */
 const MAX_FAILURES_TOTAL = 100;
 const MAX_SESSIONS = 1_000;
 const MAX_PASSWORD_LENGTH = 1_024;
 
-/** Nom d'hôte d'un en-tête `Host` (sans le port), en minuscules. */
+/** Host name of a `Host` header (without the port), lowercase. */
 export function hostname(host: string | undefined): string {
   if (!host) return "";
   const h = host.trim().toLowerCase();
@@ -57,7 +57,7 @@ export function isLocalHost(host: string | undefined): boolean {
   return LOCAL_HOSTS.includes(h) || h.endsWith(".localhost");
 }
 
-/** Lit un cookie dans l'en-tête `Cookie`. */
+/** Reads a cookie from the `Cookie` header. */
 export function readCookie(header: string | undefined, name: string): string | undefined {
   if (!header) return undefined;
   for (const part of header.split(";")) {
@@ -67,13 +67,13 @@ export function readCookie(header: string | undefined, name: string): string | u
   return undefined;
 }
 
-/** Chemin protégé : l'API de la page et le direct. */
+/** Protected path: the page's API and the live feed. */
 const isProtected = (path: string) => path === "/live" || path === "/api" || path.startsWith("/api/");
-/** Routes de connexion : accessibles sans être connecté. */
+/** Login routes: reachable without being logged in. */
 const OPEN = new Set(["/api/auth", "/api/login", "/api/logout"]);
 
 export interface Auth {
-  /** connexions ouvertes (pour les tests) */
+  /** open sessions (for tests) */
   sessions(): number;
 }
 
@@ -82,10 +82,10 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
   const maxFailures = options.maxFailures ?? 5;
   const allowed = new Set((options.allowedHosts ?? []).map((h) => hostname(h)));
   const salt = randomBytes(16);
-  // scrypt (~50 ms) hors de la boucle : un essai de mot de passe ne retarde pas la réception des lots.
+  // scrypt (~50 ms) off the event loop: a password attempt doesn't delay batch reception.
   const hash = (p: string) => scryptAsync(p, salt, 32) as Promise<Buffer>;
   const expected = options.password ? await hash(options.password) : undefined;
-  /** jeton de session → fin de validité */
+  /** session token → expiry */
   const sessions = new Map<string, number>();
   const failures = new Map<string, number[]>();
   let failuresTotal: number[] = [];
@@ -113,8 +113,8 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
   };
 
   const deny = (reply: FastifyReply, code: number, error: string) => {
-    // Refus d'une ouverture de WebSocket : fermer la connexion, sinon elle reste ouverte (et le
-    // collecteur ne peut plus s'arrêter tant que le client ne la ferme pas).
+    // Refusing a WebSocket upgrade: close the connection, otherwise it stays open (and the
+    // collector can't stop until the client closes it).
     if (reply.request.headers.upgrade) {
       const socket = reply.request.raw.socket;
       reply.header("connection", "close");
@@ -124,19 +124,19 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
   };
 
   app.addHook("onRequest", async (req, reply) => {
-    // Chemin de la route trouvée, pas l'URL reçue : `/%61pi/sessions` mène à `/api/sessions`.
+    // Path of the matched route, not the received URL: `/%61pi/sessions` leads to `/api/sessions`.
     const path = req.routeOptions.url ?? req.url.split("?", 1)[0];
     if (!isProtected(path)) return;
-    if (!sameOrigin(req)) return deny(reply, 403, "origine refusée");
+    if (!sameOrigin(req)) return deny(reply, 403, "origin refused");
     if (!expected) {
       const h = hostname(req.headers.host);
       if (!isLocalHost(h) && !allowed.has(h)) {
-        return deny(reply, 403, "page accessible seulement en local : définir un mot de passe (SOCKPIT_PASSWORD) pour l'ouvrir d'ailleurs");
+        return deny(reply, 403, "page only reachable locally: set a password (SOCKPIT_PASSWORD) to open it from elsewhere");
       }
       return;
     }
     if (OPEN.has(path) || valid(req)) return;
-    return deny(reply, 401, "connexion requise");
+    return deny(reply, 401, "login required");
   });
 
   const secure = (req: FastifyRequest) => req.protocol === "https";
@@ -157,7 +157,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
     if (mine.length >= maxFailures || failuresTotal.length >= MAX_FAILURES_TOTAL) {
       const oldest = Math.min(mine[0] ?? now, failuresTotal.length >= MAX_FAILURES_TOTAL ? failuresTotal[0] : now);
       reply.header("retry-after", String(Math.max(1, Math.ceil((oldest + FAILURE_WINDOW_MS - now) / 1000))));
-      return deny(reply, 429, "trop d'essais : réessayer plus tard");
+      return deny(reply, 429, "too many attempts: try again later");
     }
     const body = req.body as { password?: unknown } | undefined;
     const given = typeof body?.password === "string" ? body.password.slice(0, MAX_PASSWORD_LENGTH) : "";
@@ -166,7 +166,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
       failures.set(ip, mine);
       failuresTotal.push(now);
       if (failures.size > 10_000) failures.clear();
-      return deny(reply, 401, "mot de passe incorrect");
+      return deny(reply, 401, "wrong password");
     }
     failures.delete(ip);
     for (const [t, until] of sessions) if (until < now) sessions.delete(t);
@@ -187,7 +187,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
   return { sessions: () => sessions.size };
 }
 
-/** En-têtes de sécurité de chaque réponse (la page n'est faite que de fichiers servis par le collecteur). */
+/** Security headers of every response (the page is made only of files served by the collector). */
 export function registerSecurityHeaders(app: FastifyInstance) {
   app.addHook("onSend", async (_req, reply) => {
     reply.header("x-content-type-options", "nosniff");

@@ -1,4 +1,4 @@
-/** Schéma du format v1 : un lot conforme passe, les écarts sont refusés. */
+/** Format v1 schema: a conforming batch passes, deviations are rejected. */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -28,26 +28,26 @@ const batch: Batch = {
   },
 };
 
-test("un lot conforme au format v1 passe", () => {
+test("a batch conforming to format v1 passes", () => {
   assert.ok(Check(BatchSchema, batch), JSON.stringify([...Errors(BatchSchema, batch)].slice(0, 3)));
   assert.ok(Check(BatchSchema, { ...batch, events: [], snapshot: undefined, counters: undefined }));
 });
 
-test("écarts refusés : version, type inconnu, champ manquant, nom trop long, raison inconnue", () => {
+test("deviations rejected: version, unknown kind, missing field, name too long, unknown reason", () => {
   assert.equal(Check(BatchSchema, { ...batch, v: 2 }), false);
   assert.equal(Check(ObsEventSchema, { k: "teleport", t: 1, ns: "/" }), false);
-  assert.equal(Check(ObsEventSchema, { k: "in", t: 1, ns: "/", sid: "A" }), false, "bytes obligatoire");
+  assert.equal(Check(ObsEventSchema, { k: "in", t: 1, ns: "/", sid: "A" }), false, "bytes required");
   assert.equal(Check(ObsEventSchema, { k: "in", t: 1, ns: "/", sid: "A", bytes: 1, ev: "x".repeat(MAX_EV_LENGTH + 1) }), false);
   assert.equal(Check(ObsEventSchema, { k: "trigger", t: 1, source: "moon", reason: "" }), false);
   assert.equal(Check(BatchSchema, { ...batch, counters: { ...batch.counters!, load: { cpu: 1, shed: ["size"] } } }), false);
 });
 
-test("champs inconnus tolérés (le format évolue par ajout de champs facultatifs)", () => {
+test("unknown fields tolerated (the format evolves by adding optional fields)", () => {
   assert.ok(Check(BatchSchema, { ...batch, extra: 1, events: [{ k: "out", t: 1, ns: "/", sid: "A", bytes: 1, nouveau: true }] }));
 });
 
-test("réponse du collecteur", () => {
-  assert.ok(Check(CollectorReplySchema, { detail: true, snapshot: true, trigger: "bouton" }));
+test("collector reply", () => {
+  assert.ok(Check(CollectorReplySchema, { detail: true, snapshot: true, trigger: "button" }));
   assert.ok(Check(CollectorReplySchema, {}));
-  assert.equal(Check(CollectorReplySchema, { detail: "oui" }), false);
+  assert.equal(Check(CollectorReplySchema, { detail: "yes" }), false);
 });

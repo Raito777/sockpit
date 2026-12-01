@@ -1,76 +1,70 @@
 # @sockpit/agent
 
-**Sockpit — the flight recorder for your WebSocket and Socket.IO traffic.**
+**The flight recorder for your WebSocket and Socket.IO traffic.**
 
-Module d'observation de [Sockpit](https://github.com/sockpit/sockpit) pour un serveur Socket.IO 4. Il se branche **sans aucune ligne dans le jeu** (chargé au démarrage de Node), n'a **aucune dépendance** et ne lit **jamais le contenu des messages** : seulement leur nom, leur provenance, leur destination et une estimation de leur taille. Joueurs anonymes, noms des rooms anonymisés par défaut.
+The agent of [Sockpit](https://github.com/sockpit/sockpit): attach it to a Socket.IO 4 server **without changing its code**, and the Sockpit collector records every message so you can replay it, find out why a client didn't receive something, and let an AI analyze what happened. When your server crashes, the 30 seconds before the crash are already saved.
 
-Il envoie ce qu'il voit au collecteur Sockpit (image Docker `sockpit/sockpit`), qui enregistre et rejoue le trafic, garde les 30 secondes qui précèdent une erreur, et répond aux questions d'un agent IA (serveur MCP).
+![Sockpit: timeline, message console, network map and message detail](https://raw.githubusercontent.com/sockpit/sockpit/main/.github/assets/detail.webp)
 
-Node 22 ou plus.
+- **Zero dependencies**, types included.
+- **Never reads payloads**: only event names, sources, destinations and estimated sizes. Players and room names are anonymized by default.
+- **Safe in production**: measures its own CPU cost and backs off above 3 % of a core.
 
-## Installation
+Requires Node 22+ and Socket.IO 4.
+
+## Quick start
+
+Start the collector (web UI on http://localhost:4700):
+
+```bash
+docker run -d --name sockpit -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
+```
+
+Attach the agent, no code changes:
 
 ```bash
 npm install @sockpit/agent
+SOCKPIT_URL=http://127.0.0.1:4700/ingest NODE_OPTIONS="--import @sockpit/agent/register" npm start
 ```
 
-Lancer le collecteur (la page sur http://localhost:4700) :
+The agent hooks every `new Server()`, whether your server uses `import` or `require`. Without `SOCKPIT_URL` it does nothing.
 
-```bash
-docker run --rm -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
-```
-
-## Brancher sans code (recommandé)
-
-```bash
-SOCKPIT_URL=http://127.0.0.1:4700/ingest \
-NODE_OPTIONS="--import @sockpit/agent/register" \
-npm start            # la commande habituelle du serveur
-```
-
-PowerShell :
-
-```powershell
-$env:SOCKPIT_URL = "http://127.0.0.1:4700/ingest"
-$env:NODE_OPTIONS = "--import @sockpit/agent/register"
-npm start
-```
-
-Le module se branche sur chaque `new Server()` de Socket.IO, que le serveur utilise `import` ou `require`. Sans `SOCKPIT_URL`, il ne fait rien. Au démarrage, le serveur affiche `[sockpit] observation active → …`.
-
-## Ou dans le code
+## Or in code
 
 ```ts
 import { Server } from "socket.io";
 import { observe, trigger } from "@sockpit/agent";
 
 const io = new Server(3000);
-observe(io, { collectorUrl: "http://127.0.0.1:4700/ingest" });
+observe(io, {
+  collectorUrl: "http://127.0.0.1:4700/ingest",
+  label: (socket) => socket.data?.name, // optional readable player name
+});
 
-// Enregistrer les 30 dernières secondes et les 30 suivantes quand quelque chose cloche :
-trigger("partie bloquée");
+// Something looks wrong? Save the last 30 seconds and the next 30.
+trigger("score mismatch in room 42");
 ```
 
-Une exception non captée ou un rejet non géré déclenchent aussi un enregistrement, sans rien changer au comportement du processus (il s'arrête comme avant, au plus 2 s plus tard).
+Uncaught exceptions and unhandled rejections trigger a recording too, without changing how the process exits (at most 2 s later, to send the buffer).
 
-## Variables
+## Environment variables
 
-| Variable | Rôle | Défaut |
+| Variable | Purpose | Default |
 | --- | --- | --- |
-| `SOCKPIT_URL` | adresse du collecteur ; absente = désactivé | — |
-| `SOCKPIT_TOKEN` | jeton envoyé au collecteur (`Authorization: Bearer …`) | aucun |
-| `SOCKPIT_LABEL` | chemin du nom lisible d'un joueur sur le socket (`data.name`…) | joueurs anonymes |
-| `SOCKPIT_GROUP_NAMES` | `clear` pour envoyer les noms des rooms en clair | anonymisés |
-| `SOCKPIT_NAMESPACES` | `*` ou liste séparée par des virgules | `*` |
-| `SOCKPIT_MODE` | `detail` : envoyer le détail sans attendre que le collecteur le demande | veille |
-| `SOCKPIT_MAX_CPU` | plafond de coût du module, en % d'un cœur ; `off` pour aucun | `3` |
-| `SOCKPIT_ID` | identifiant de ce serveur | `machine:pid` |
-| `SOCKPIT_QUIET` | `1` : pas de message au démarrage | — |
+| `SOCKPIT_URL` | collector address; unset = disabled | — |
+| `SOCKPIT_TOKEN` | token sent to the collector (`Authorization: Bearer …`) | none |
+| `SOCKPIT_LABEL` | path to a readable player name on the socket, e.g. `data.name` | anonymous |
+| `SOCKPIT_GROUP_NAMES` | `clear` to send room names instead of hashes | anonymized |
+| `SOCKPIT_NAMESPACES` | `*` or a comma-separated list | `*` |
+| `SOCKPIT_MODE` | `detail` to send every event without waiting for a viewer | idle |
+| `SOCKPIT_MAX_CPU` | CPU ceiling in % of one core; `off` to disable | `3` |
+| `SOCKPIT_ID` | id of this server | `host:pid` |
+| `SOCKPIT_QUIET` | `1` to skip the startup message | — |
 
-## Coût
+## Overhead
 
-Personne ne regarde : un lot de compteurs par seconde, et le détail des 30 dernières secondes gardé en mémoire (quelques Mo). Quelqu'un regarde ou enregistre : chaque événement, par lots toutes les 100 ms. Le module mesure son propre coût et, au-delà de 3 % d'un cœur, coupe d'abord le suivi de l'écriture sur le réseau, puis le lien cause → effet. Mesuré au banc (1 000 clients, 100 rooms, 1 message/s chacun) : 2 à 4 % d'un cœur en détail selon la machine, ~2 % une fois le plafond atteint.
+Idle (nobody watching): one batch of counters per second, plus the last 30 seconds of detail kept in memory (a few MB). Watching or recording: every event, batched every 100 ms. Measured with 1,000 clients, 100 rooms and 1 message/s each: 2 to 4 % of one core depending on the machine, about 2 % once the ceiling kicks in (it first stops tracking network writes, then cause → effect links).
 
-## Licence
+## License
 
 MIT

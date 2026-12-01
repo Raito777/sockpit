@@ -1,8 +1,8 @@
 /**
- * Bots du banc d'essai : BOTS joueurs répartis dans ROOMS rooms, RATE message(s) par seconde chacun.
- * Mélange : ~90 % déplacements, ~5 % chat, ~4 % ping, ~1 % changement de room.
+ * Benchmark bots: BOTS players spread over ROOMS rooms, RATE message(s) per second each.
+ * Mix: ~90% moves, ~5% chat, ~4% ping, ~1% room change.
  *
- *   npm run bench:bots                 (1 000 bots, 100 rooms, 1 msg/s)
+ *   npm run bench:bots                 (1,000 bots, 100 rooms, 1 msg/s)
  *   BOTS=20 ROOMS=4 npm run bench:bots
  */
 
@@ -13,8 +13,8 @@ const BOTS = Number(process.env.BOTS ?? 1000);
 const ROOMS = Number(process.env.ROOMS ?? 100);
 const RATE = Number(process.env.RATE ?? 1);
 const RAMP_PER_100MS = Number(process.env.RAMP ?? 50);
-// Panne plantée « slow » (FAULT=slow, FAULT_AT=20) : à FAULT_AT, bot-9 ne lit plus rien (client
-// lent : le serveur ne peut plus écrire), puis se déconnecte 12 s plus tard.
+// Planted "slow" fault (FAULT=slow, FAULT_AT=20): at FAULT_AT, bot-9 stops reading (slow
+// client: the server can no longer write), then disconnects 12 s later.
 const SLOW = (process.env.FAULT ?? "").split(",").includes("slow");
 const FAULT_AT = Number(process.env.FAULT_AT ?? 20) * 1000;
 
@@ -34,20 +34,20 @@ function startBot(i: number) {
     setTimeout(() => {
       const ws = (socket.io.engine as unknown as { transport: { ws?: { _socket?: { pause(): void } } } }).transport.ws;
       ws?._socket?.pause();
-      console.log("[bots] bot-9 ne lit plus (client lent)");
+      console.log("[bots] bot-9 stops reading (slow client)");
       setTimeout(() => socket.disconnect(), 12_000);
     }, FAULT_AT);
   }
 
   const period = 1000 / RATE;
-  // Décalage aléatoire pour ne pas envoyer tous en même temps.
+  // Random offset so they don't all send at the same time.
   setTimeout(() => {
     setInterval(() => {
       if (!socket.connected) return;
       sent++;
       const r = Math.random();
       if (r < 0.9) socket.emit("move", { x: Math.random() * 1000, y: Math.random() * 1000 });
-      else if (r < 0.95) socket.emit("chat", `salut de bot-${i}`, () => {});
+      else if (r < 0.95) socket.emit("chat", `hi from bot-${i}`, () => {});
       else if (r < 0.99) socket.emit("ping-me");
       else socket.emit("switch", `room-${Math.floor(Math.random() * ROOMS)}`);
     }, period);
@@ -62,7 +62,7 @@ const ramp = setInterval(() => {
 
 setInterval(() => {
   const connected = sockets.filter((s) => s.connected).length;
-  console.log(`[bots] connectés=${connected}/${BOTS} | envoyés=${Math.round(sent / 5)}/s | reçus=${Math.round(received / 5)}/s`);
+  console.log(`[bots] connected=${connected}/${BOTS} | sent=${Math.round(sent / 5)}/s | received=${Math.round(received / 5)}/s`);
   sent = 0;
   received = 0;
 }, 5_000);

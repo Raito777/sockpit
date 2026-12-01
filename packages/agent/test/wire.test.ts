@@ -1,6 +1,6 @@
 /**
- * « Écrit sur le réseau » (prototype, étape 3, bloc F), avec le vrai Socket.IO et un vrai client.
- * Le client lent est simulé en mettant en pause sa socket TCP : le serveur ne peut plus écrire.
+ * "Written to the network" (prototype, step 3, block F), with the real Socket.IO and a real client.
+ * The slow client is simulated by pausing its TCP socket: the server can no longer write.
  */
 
 import { test } from "node:test";
@@ -19,7 +19,7 @@ async function setup() {
   await new Promise<void>((r) => http.listen(0, "127.0.0.1", () => r()));
   const client = connect(`http://127.0.0.1:${(http.address() as { port: number }).port}`, { transports: ["websocket"] });
   const server = await connected;
-  // Socket TCP du client (engine.io-client → ws) : la mettre en pause bloque l'écriture côté serveur.
+  // Client TCP socket (engine.io-client → ws): pausing it blocks writes on the server side.
   const tcp = (client.io.engine as any).transport.ws._socket as import("node:net").Socket;
   const events = () => batches.flatMap((b) => b.events);
   const close = async () => { await observer.stop(); client.close(); await new Promise((r) => io.close(() => r(undefined))); };
@@ -28,7 +28,7 @@ async function setup() {
 
 const big = (c: string) => c.repeat(1_000_000);
 
-test("client lent : les paquets en attente sont signalés une fois écrits", async () => {
+test("slow client: pending packets are reported once written", async () => {
   const { server, client, tcp, observer, events, close } = await setup();
   try {
   let received = 0;
@@ -42,16 +42,16 @@ test("client lent : les paquets en attente sont signalés une fois écrits", asy
   assert.equal(received, 20);
   await observer.flush();
   const wire = events().filter((e): e is Extract<ObsEvent, { k: "wire" }> => e.k === "wire");
-  assert.ok(wire.length >= 1, "au moins une file vidée après attente");
-  assert.ok(wire.some((w) => w.waitMs >= 250), `attente mesurée : ${wire.map((w) => w.waitMs).join(", ")} ms`);
-  // Le premier paquet peut partir avant que la file ne se bloque : il n'est pas forcément retardé.
-  assert.ok(wire.reduce((n, w) => n + w.packets, 0) >= 19, "les paquets restés en file sont comptés");
+  assert.ok(wire.length >= 1, "at least one queue flushed after waiting");
+  assert.ok(wire.some((w) => w.waitMs >= 250), `measured wait: ${wire.map((w) => w.waitMs).join(", ")} ms`);
+  // The first packet may leave before the queue gets stuck: it is not necessarily delayed.
+  assert.ok(wire.reduce((n, w) => n + w.packets, 0) >= 19, "packets left in the queue are counted");
   } finally {
     await close();
   }
 });
 
-test("client coupé : les paquets jamais écrits sont comptés à la déconnexion", async () => {
+test("client cut off: packets never written are counted on disconnect", async () => {
   const { server, tcp, observer, events, close } = await setup();
   try {
   tcp.pause();
@@ -61,13 +61,13 @@ test("client coupé : les paquets jamais écrits sont comptés à la déconnexio
   await new Promise((r) => setTimeout(r, 300));
   await observer.flush();
   const d = events().find((e) => e.k === "disconnect");
-  assert.ok(d && d.k === "disconnect" && (d.unsent ?? 0) >= 15, `jamais écrits : ${d && d.k === "disconnect" ? d.unsent : "?"}`);
+  assert.ok(d && d.k === "disconnect" && (d.unsent ?? 0) >= 15, `never written: ${d && d.k === "disconnect" ? d.unsent : "?"}`);
   } finally {
     await close();
   }
 });
 
-test("client rapide : aucun événement d'écriture", async () => {
+test("fast client: no write event", async () => {
   const { server, client, observer, events, close } = await setup();
   try {
     let received = 0;

@@ -1,7 +1,7 @@
 /**
- * Outils des tests qui lancent de vrais processus Node : un faux paquet socket.io qui a la même
- * structure que le vrai (CommonJS + wrapper ESM, of("/") dans le constructeur, io.adapter()
- * qui remplace les adaptateurs), un « jeu » écrit dans un dossier temporaire, et un collecteur HTTP.
+ * Helpers for tests that start real Node processes: a fake socket.io package with the same
+ * structure as the real one (CommonJS + ESM wrapper, of("/") in the constructor, io.adapter()
+ * that replaces the adapters), a "game" written to a temporary folder, and an HTTP collector.
  */
 
 import { spawn } from "node:child_process";
@@ -14,7 +14,7 @@ import type { Batch } from "../src/index.js";
 
 const ext = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
 export const registerPath = fileURLToPath(new URL(`../src/register${ext}`, import.meta.url));
-// Sous tsx, les options de chargement de TypeScript sont transmises aux processus enfants.
+// Under tsx, TypeScript loader options are passed on to child processes.
 const loaderArgs = process.execArgv.filter((a) => !a.startsWith("--test"));
 
 export const FAKE_SOCKET_IO = String.raw`
@@ -41,7 +41,7 @@ class Namespace extends EventEmitter {
 class Server {
   constructor() { this._nsps = new Map(); this._adapterClass = Adapter; this.sockets = this.of("/"); }
   of(name) { let n = this._nsps.get(name); if (!n) { n = new Namespace(this, name); this._nsps.set(name, n); } return n; }
-  on(ev, fn) { return this.sockets.on(ev, fn); }   // comme le vrai : délégué au namespace "/"
+  on(ev, fn) { return this.sockets.on(ev, fn); }   // like the real one: delegated to namespace "/"
   adapter(cls) { this._adapterClass = cls; for (const n of this._nsps.values()) n._initAdapter(); return this; }
 }
 module.exports = { Server, Namespace, Adapter };

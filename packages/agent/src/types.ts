@@ -1,7 +1,7 @@
 /**
- * Format d'événement v1 : le contrat entre le module (agent), le collecteur et la page.
- * Décrit avec TypeBox dans @sockpit/protocol (une seule source pour les types et le schéma JSON) ;
- * le module n'en importe que les types : aucune dépendance à l'exécution.
+ * Event format v1: the contract between the module (agent), the collector and the page.
+ * Described with TypeBox in @sockpit/protocol (single source for the types and the JSON schema);
+ * the module only imports its types: no runtime dependency.
  */
 
 export type {

@@ -14,11 +14,11 @@ class FakeWS {
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** Collecteur sans mot de passe : la reconnexion se fait sans détour. */
+/** Collector without a password: reconnecting is straightforward. */
 const noAuth = vi.fn(async () => new Response(JSON.stringify({ required: false, authenticated: true }), { headers: { "content-type": "application/json" } }));
 
-describe("source : collecteur", () => {
-  test("historique à l'ouverture, lots en direct, lots sautés signalés, reconnexion", async () => {
+describe("source: collector", () => {
+  test("history on open, live batches, skipped batches reported, reconnect", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWS);
     vi.stubGlobal("fetch", noAuth);
@@ -37,7 +37,7 @@ describe("source : collecteur", () => {
     expect(s.recording.value.events.length).toBeGreaterThan(n);
     ws.push({ type: "lag", t: 0, skipped: 3 });
     expect(s.skipped.value).toBe(3);
-    ws.push("pas du JSON valide{");
+    ws.push("not valid JSON{");
     ws.onclose!();
     expect(s.source.value).toBe("offline");
     await vi.advanceTimersByTimeAsync(2_100);
@@ -46,7 +46,7 @@ describe("source : collecteur", () => {
     vi.useRealTimers();
   });
 
-  test("reconnexion : ce qui est affiché est gardé, l'historique déjà vu n'est pas compté deux fois", async () => {
+  test("reconnect: what is shown is kept, history already seen is not counted twice", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWS);
     vi.stubGlobal("fetch", noAuth);
@@ -69,7 +69,7 @@ describe("source : collecteur", () => {
     vi.useRealTimers();
   });
 
-  test("connexion expirée : écran de connexion au lieu de reconnexions sans fin", async () => {
+  test("session expired: login screen instead of endless reconnects", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWS);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ required: true, authenticated: false }), { headers: { "content-type": "application/json" } })));
@@ -86,7 +86,7 @@ describe("source : collecteur", () => {
     vi.useRealTimers();
   });
 
-  test("onglet caché 2 minutes : direct débranché ; au retour, rebranché", () => {
+  test("tab hidden for 2 minutes: live feed detached; reattached on return", () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWS);
     const s = useSockpit();

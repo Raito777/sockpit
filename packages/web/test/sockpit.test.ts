@@ -11,8 +11,8 @@ function feed(seconds: number) {
   return s;
 }
 
-describe("état de la page", () => {
-  test("direct : le curseur suit la fin ; un clic sur la frise met en pause au bon endroit", () => {
+describe("page state", () => {
+  test("live: the cursor follows the end; a click on the timeline pauses at the right place", () => {
     const s = feed(10);
     expect(s.live.value).toBe(true);
     expect(s.cursorIndex.value).toBe(s.filtered.value.length - 1);
@@ -25,20 +25,20 @@ describe("état de la page", () => {
     expect(s.cursorIndex.value).toBe(s.filtered.value.length - 1);
   });
 
-  test("sélectionner un message place le curseur sur lui", () => {
+  test("selecting a message puts the cursor on it", () => {
     const s = feed(3);
     const e = s.filtered.value[10];
     s.select(e);
     expect(s.cursor.value).toBe(e.t);
     expect(s.selected.value).toBe(e);
-    // Plusieurs messages à la même milliseconde : la console désigne celui qui est sélectionné.
+    // Several messages in the same millisecond: the console points to the selected one.
     const list = s.filtered.value;
     const k = list.findIndex((x, i) => i > 0 && x.t === list[i - 1].t);
     s.select(list[k]);
     expect(s.cursorIndex.value).toBe(k);
   });
 
-  test("filtre tenu à jour lot par lot, identique à un filtrage complet", async () => {
+  test("filter kept up to date batch by batch, identical to a full filtering", async () => {
     const s = useSockpit();
     s.filter.kinds.delete("bcast");
     s.filter.name = "m";

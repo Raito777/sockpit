@@ -1,17 +1,17 @@
 /**
- * Mini-collecteur du banc d'essai : reçoit les lots du module, vérifie le format v1,
- * reconstruit l'état (clients, groupes) et affiche des statistiques toutes les 5 secondes.
- * Il ne connaît que les notions génériques du format (espace, client, groupe), rien de Socket.IO.
+ * Benchmark mini-collector: receives batches from the module, checks format v1,
+ * rebuilds the state (clients, groups) and prints statistics every 5 seconds.
+ * It only knows the generic concepts of the format (space, client, group), nothing Socket.IO-specific.
  *
- *   npm run bench:collector          (port 4700, ou PORT=…)
- *   GET http://127.0.0.1:4700/stats  → état courant en JSON
+ *   npm run bench:collector          (port 4700, or PORT=…)
+ *   GET http://127.0.0.1:4700/stats  → current state as JSON
  *
- * Simule un administrateur qui regarde la page : tant qu'il est « connecté », le collecteur
- * répond `{"detail":true}` et le module envoie chaque événement ; sinon le module reste en veille
- * (compteurs seulement).
- *   ADMIN=0 npm run bench:collector  démarrer sans administrateur (défaut : ADMIN=1)
- *   POST http://127.0.0.1:4700/admin?on=1 (ou on=0) pendant la mesure
- *   POST http://127.0.0.1:4700/trigger?reason=… déclenche un enregistrement (réponse au lot suivant)
+ * Simulates an admin watching the page: while they are "connected", the collector
+ * replies `{"detail":true}` and the module sends every event; otherwise the module stays idle
+ * (counters only).
+ *   ADMIN=0 npm run bench:collector  start without an admin (default: ADMIN=1)
+ *   POST http://127.0.0.1:4700/admin?on=1 (or on=0) during the measurement
+ *   POST http://127.0.0.1:4700/trigger?reason=… triggers a recording (reply to the next batch)
  */
 
 import { createServer } from "node:http";
@@ -21,7 +21,7 @@ const PORT = Number(process.env.PORT ?? 4700);
 const REPORT_MS = 5_000;
 let admin = process.env.ADMIN !== "0";
 let pendingTrigger: string | undefined;
-// Lien cause → effet : par type d'envoi, [total, avec cause]
+// Cause → effect link: per send kind, [total, with cause]
 const causeStats = new Map<string, [number, number]>();
 
 const REQUIRED: Record<ObsEvent["k"], string[]> = {
@@ -36,11 +36,11 @@ const REQUIRED: Record<ObsEvent["k"], string[]> = {
   wire: ["sid", "packets", "waitMs"],
 };
 
-// État reconstruit : client → groupes
+// Rebuilt state: client → groups
 const players = new Map<string, Set<string>>();
-// Un exemple par type et par nom d'événement (bcast:state, bcast:tick, in:move…)
+// One example per kind and event name (bcast:state, bcast:tick, in:move…)
 const samples = new Map<string, ObsEvent>();
-// Agents dont on a reçu un instantané : les autres sont invités à en envoyer un.
+// Agents we received a snapshot from: the others are asked to send one.
 const synced = new Set<string>();
 
 let win = newWindow();
@@ -82,7 +82,7 @@ function apply(e: ObsEvent) {
 }
 
 function validate(e: any): boolean {
-  // Champs facultatifs typés s'ils sont présents ; nom d'événement borné (il vient d'un client).
+  // Optional fields typed if present; event name bounded (it comes from a client).
   if (e?.ev !== undefined && (typeof e.ev !== "string" || e.ev.length > 100)) return false;
   if (!e || typeof e.k !== "string" || !(e.k in REQUIRED)) return false;
   if (typeof e.t !== "number") return false;
@@ -90,9 +90,9 @@ function validate(e: any): boolean {
   return REQUIRED[e.k as ObsEvent["k"]].every((f) => e[f] !== undefined);
 }
 
-/** Retourne true si le collecteur doit demander un instantané à l'agent. */
+/** Returns true if the collector must ask the agent for a snapshot. */
 function ingest(batch: Batch, rawBytes: number): boolean {
-  if (batch.v !== 1) throw new Error(`format ${batch.v} non pris en charge`);
+  if (batch.v !== 1) throw new Error(`format ${batch.v} not supported`);
   const now = Date.now();
   totals.batches++;
   win.batches++;
@@ -126,14 +126,14 @@ function ingest(batch: Batch, rawBytes: number): boolean {
     win.byKind[e.k] = (win.byKind[e.k] ?? 0) + 1;
     if (e.k === "trigger") {
       const history = batch.events.filter((x) => x.t < e.t).length;
-      // Le tampon arrive par morceaux de 5 000 : le déclenchement est dans le dernier.
-      console.log(`[collecteur] DÉCLENCHEMENT ${e.source} : ${e.reason} (${history} événements antérieurs dans ce lot, le dernier des morceaux du tampon)`);
+      // The buffer arrives in chunks of 5,000: the trigger is in the last one.
+      console.log(`[collector] TRIGGER ${e.source}: ${e.reason} (${history} earlier events in this batch, the last of the buffer chunks)`);
     }
-    const key = e.k === "in" || e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev ?? "(sans nom)"}` : e.k;
+    const key = e.k === "in" || e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev ?? "(unnamed)"}` : e.k;
     if (!samples.has(key)) samples.set(key, e);
     if (e.k === "in" || e.k === "out" || e.k === "bcast") win.payloadBytes += e.bytes;
     if (e.k === "out" || e.k === "bcast" || e.k === "join" || e.k === "leave") {
-      const key = e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev ?? "(sans nom)"}` : e.k;
+      const key = e.k === "out" || e.k === "bcast" ? `${e.k}:${e.ev ?? "(unnamed)"}` : e.k;
       const s = causeStats.get(key) ?? causeStats.set(key, [0, 0]).get(key)!;
       s[0]++;
       if (e.cause !== undefined) s[1]++;
@@ -163,20 +163,20 @@ function report() {
   const modes = Object.entries(win.modes).map(([m, n]) => `${m}=${n}`).join(" ");
   const c = win.lastCounters;
   const watch = c
-    ? ` | compteurs: joueurs=${c.players} groupes=${c.groups} types=${c.types.length} messages=${rate(win.counted)}/s` +
-      (c.wire ? ` | réseau: files en attente=${c.wire.delayed} attente max=${c.wire.maxWaitMs} ms jamais écrits=${c.wire.unsent}` : "") +
-      (c.load ? ` | coût module estimé=${c.load.cpu} %${c.load.shed ? ` coupé=${c.load.shed.join(",")}` : ""}` : "")
+    ? ` | counters: players=${c.players} groups=${c.groups} types=${c.types.length} messages=${rate(win.counted)}/s` +
+      (c.wire ? ` | network: queues waiting=${c.wire.delayed} max wait=${c.wire.maxWaitMs} ms never written=${c.wire.unsent}` : "") +
+      (c.load ? ` | estimated module cost=${c.load.cpu}%${c.load.shed ? ` cut=${c.load.shed.join(",")}` : ""}` : "")
     : "";
   const kinds = Object.entries(win.byKind)
     .map(([k, n]) => `${k}=${rate(n)}/s`)
     .join("  ");
   console.log(
-    `[collecteur] admin=${admin ? "oui" : "non"} lots(${modes || "aucun"})${watch}\n` +
-      `[collecteur] joueurs=${players.size} groupes=${groupCount()} | ${kinds || "aucun événement"}` +
-      ` | livraisons=${rate(win.deliveries)}/s | lots=${rate(win.batches)}/s` +
-      ` | réseau module→collecteur=${(win.bytesIn / secs / 1024).toFixed(0)} Ko/s` +
-      ` | taille messages=${(win.payloadBytes / secs / 1024).toFixed(0)} Ko/s` +
-      ` | retard max=${win.maxLagMs} ms | perdus=${win.dropped} | invalides=${totals.invalid} | trous de séquence=${seqGaps}`,
+    `[collector] admin=${admin ? "yes" : "no"} batches(${modes || "none"})${watch}\n` +
+      `[collector] players=${players.size} groups=${groupCount()} | ${kinds || "no events"}` +
+      ` | deliveries=${rate(win.deliveries)}/s | batches=${rate(win.batches)}/s` +
+      ` | network module→collector=${(win.bytesIn / secs / 1024).toFixed(0)} KB/s` +
+      ` | payload size=${(win.payloadBytes / secs / 1024).toFixed(0)} KB/s` +
+      ` | max lag=${win.maxLagMs} ms | dropped=${win.dropped} | invalid=${totals.invalid} | sequence gaps=${seqGaps}`,
   );
   win = newWindow();
 }
@@ -208,12 +208,12 @@ const server = createServer((req, res) => {
   }
   if (req.method === "POST" && req.url?.startsWith("/admin")) {
     admin = new URL(req.url, "http://x").searchParams.get("on") !== "0";
-    console.log(`[collecteur] administrateur ${admin ? "connecté : détail demandé" : "parti : veille"}`);
+    console.log(`[collector] admin ${admin ? "connected: detail requested" : "gone: idle"}`);
     res.writeHead(204).end();
     return;
   }
   if (req.method === "POST" && req.url?.startsWith("/trigger")) {
-    pendingTrigger = new URL(req.url, "http://x").searchParams.get("reason") ?? "bouton";
+    pendingTrigger = new URL(req.url, "http://x").searchParams.get("reason") ?? "button";
     res.writeHead(204).end();
     return;
   }
@@ -232,18 +232,18 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`[collecteur] en écoute sur http://127.0.0.1:${PORT}/ingest (stats : /stats)`);
+  console.log(`[collector] listening on http://127.0.0.1:${PORT}/ingest (stats: /stats)`);
 });
 
 setInterval(report, REPORT_MS);
 
 process.on("SIGINT", () => {
-  console.log("\n[collecteur] un exemple de chaque type et nom d'événement reçu :");
+  console.log("\n[collector] one example of each kind and event name received:");
   for (const [key, e] of [...samples].sort(([a], [b]) => a.localeCompare(b)))
     console.log(`   ${key.padEnd(16)} ${JSON.stringify(e)}`);
-  console.log("[collecteur] lien cause → effet (part des envois qui portent la cause) :");
+  console.log("[collector] cause → effect link (share of sends carrying the cause):");
   for (const [key, [n, c]] of [...causeStats].sort(([a], [b]) => a.localeCompare(b)))
-    console.log(`   ${key.padEnd(16)} ${((c / n) * 100).toFixed(1).padStart(5)} %  (${n})`);
-  console.log("[collecteur] totaux :", JSON.stringify({ ...totals, seqGaps }));
+    console.log(`   ${key.padEnd(16)} ${((c / n) * 100).toFixed(1).padStart(5)}%  (${n})`);
+  console.log("[collector] totals:", JSON.stringify({ ...totals, seqGaps }));
   process.exit(0);
 });

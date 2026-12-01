@@ -1,14 +1,14 @@
-# Sockpit — image unique : le collecteur, qui sert aussi la page.
+# Sockpit — single image: the collector, which also serves the page.
 #
 #   docker build -t sockpit/sockpit .
 #   docker run --rm -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
 #
-# Puis, côté jeu : SOCKPIT_URL=http://127.0.0.1:4700/ingest, et la page sur http://localhost:4700.
-# Sans SOCKPIT_PASSWORD, la page et son API ne répondent qu'à localhost : publier le port sur
-# 127.0.0.1 comme ci-dessus. Pour ouvrir la page d'ailleurs (serveur, HTTPS derrière un proxy
-# inverse) : -e SOCKPIT_PASSWORD=… (et -e SOCKPIT_TRUST_PROXY=1 derrière le proxy).
-# Le jeu dans un autre conteneur : même réseau Docker, SOCKPIT_URL=http://sockpit:4700/ingest,
-# et SOCKPIT_TOKEN des deux côtés. Serveur MCP pour les IA : -e SOCKPIT_MCP_TOKEN=… (coupé sans).
+# Then, on the game side: SOCKPIT_URL=http://127.0.0.1:4700/ingest, and the page on http://localhost:4700.
+# Without SOCKPIT_PASSWORD, the page and its API only answer on localhost: publish the port on
+# 127.0.0.1 as above. To open the page from elsewhere (server, HTTPS behind a reverse
+# proxy): -e SOCKPIT_PASSWORD=… (and -e SOCKPIT_TRUST_PROXY=1 behind the proxy).
+# The game in another container: same Docker network, SOCKPIT_URL=http://sockpit:4700/ingest,
+# and SOCKPIT_TOKEN on both sides. MCP server for AIs: -e SOCKPIT_MCP_TOKEN=… (off without it).
 
 FROM node:24-slim AS build
 WORKDIR /app
@@ -21,14 +21,14 @@ RUN npm ci --no-audit --no-fund
 COPY tsconfig.base.json ./
 COPY packages packages
 RUN npm run build -w @sockpit/protocol -w @sockpit/collector -w @sockpit/web
-# Dépendances d'exécution du collecteur seulement (npm prune garde celles de développement
-# des espaces de travail).
+# The collector's runtime dependencies only (npm prune keeps the workspaces' development
+# dependencies).
 RUN rm -rf node_modules && npm ci --omit=dev -w @sockpit/collector --no-audit --no-fund
 
 FROM node:24-slim
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4700 SOCKPIT_DATA=/data/sockpit.db
 WORKDIR /app
-# Sessions enregistrées (SQLite) : à garder dans un volume.
+# Recorded sessions (SQLite): keep them in a volume.
 RUN mkdir /data && chown node:node /data
 VOLUME /data
 COPY --from=build /app/package.json ./

@@ -1,10 +1,10 @@
-# Publication, déclenchée par une étiquette v<version> (par exemple v0.1.0) :
-#   - @sockpit/agent sur npm, avec attestation de provenance ;
-#   - l'image sockpit/sockpit sur Docker Hub (amd64 et arm64), étiquetée <version>, <majeure>.<mineure> et latest.
+# Release, triggered by a v<version> tag (for example v0.1.0):
+#   - @sockpit/agent on npm, with a provenance attestation;
+#   - the sockpit/sockpit image on Docker Hub (amd64 and arm64), tagged <version>, <major>.<minor> and latest.
 #
-# Réglages à faire une fois (voir RELEASING.md) :
-#   - npm : « Trusted publisher » de @sockpit/agent = ce dépôt et ce fichier (release.yml), ou un secret NPM_TOKEN ;
-#   - Docker Hub : secrets DOCKERHUB_USERNAME et DOCKERHUB_TOKEN (jeton d'accès « Read & Write »).
+# One-time settings (see RELEASING.md):
+#   - npm: "Trusted publisher" of @sockpit/agent = this repository and this file (release.yml), or an NPM_TOKEN secret;
+#   - Docker Hub: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets ("Read & Write" access token).
 name: Release
 
 on:
@@ -25,11 +25,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Étiquette = version de @sockpit/agent
+      - name: Tag = version of @sockpit/agent
         id: version
         run: |
           v=$(node -p "require('./packages/agent/package.json').version")
-          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "étiquette $GITHUB_REF_NAME ≠ version $v de packages/agent/package.json"; exit 1; fi
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then echo "tag $GITHUB_REF_NAME ≠ version $v in packages/agent/package.json"; exit 1; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
@@ -41,7 +41,7 @@ jobs:
     environment: release
     permissions:
       contents: read
-      id-token: write # provenance et publication sans jeton (trusted publishing)
+      id-token: write # provenance and tokenless publishing (trusted publishing)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
@@ -75,7 +75,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
-      - name: Construire et publier l'image
+      - name: Build and push the image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .

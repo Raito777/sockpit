@@ -1,13 +1,13 @@
 /**
- * Types du format v1 recopiés dans le paquet publié (décision Q3 : zéro dépendance).
+ * Format v1 types copied into the published package (decision Q3: zero dependencies).
  *
- * Les types de @sockpit/protocol sont déduits de schémas TypeBox (`Static<typeof …>`) : les
- * réexporter tels quels obligerait l'utilisateur à installer @sockpit/protocol et typebox pour
- * avoir les types. Ce script demande à TypeScript la forme développée de chaque type et l'écrit
- * dans dist/protocol.d.ts ; dist/types.d.ts pointe ensuite vers ce fichier. Il vérifie enfin
- * que chaque type recopié est identique à l'original (assignable dans les deux sens).
+ * @sockpit/protocol types are inferred from TypeBox schemas (`Static<typeof …>`):
+ * re-exporting them as is would force users to install @sockpit/protocol and typebox to
+ * get the types. This script asks TypeScript for the expanded form of each type and writes it
+ * to dist/protocol.d.ts; dist/types.d.ts then points to that file. Finally, it checks
+ * that each copied type is identical to the original (assignable both ways).
  *
- *   node scripts/flatten-types.mjs      (après tsc, par npm run build)
+ *   node scripts/flatten-types.mjs      (after tsc, via npm run build)
  */
 
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
@@ -38,7 +38,7 @@ function program(files) {
 
 const tmp = mkdtempSync(join(root, ".flatten-"));
 try {
-  // 1. Forme développée de chaque type.
+  // 1. Expanded form of each type.
   const probe = join(tmp, "probe.ts");
   writeFileSync(probe, `import type { ${NAMES.join(", ")} } from "@sockpit/protocol";\n${NAMES.map((n) => `export type __${n} = ${n};`).join("\n")}\n`);
   let p = program([probe]);
@@ -52,24 +52,24 @@ try {
     const name = stmt.name.text.slice(2);
     const node = checker.typeToTypeNode(checker.getTypeAtLocation(stmt.name), undefined, flags);
     const text = printer.printNode(ts.EmitHint.Unspecified, node, sf);
-    if (/\bStatic\b|typebox|import\(/.test(text)) throw new Error(`${name} : forme non développée (${text.slice(0, 80)}…)`);
+    if (/\bStatic\b|typebox|import\(/.test(text)) throw new Error(`${name}: form not expanded (${text.slice(0, 80)}…)`);
     out.push(`export type ${name} = ${text};`);
   }
-  const header = `/**\n * Format d'événement v1 de Sockpit (figé le 30 novembre 2026), recopié de @sockpit/protocol\n * à la compilation (scripts/flatten-types.mjs) : aucune dépendance, même pour les types.\n * Fichier produit : ne pas modifier.\n */\n\n`;
+  const header = `/**\n * Sockpit event format v1 (frozen on November 30, 2026), copied from @sockpit/protocol\n * at build time (scripts/flatten-types.mjs): no dependencies, not even for types.\n * Generated file: do not edit.\n */\n\n`;
   const protocolDts = header + out.join("\n\n") + "\n";
   writeFileSync(join(dist, "protocol.d.ts"), protocolDts);
 
-  // 2. dist/types.d.ts pointe vers la copie.
+  // 2. dist/types.d.ts points to the copy.
   const typesPath = join(dist, "types.d.ts");
   const types = readFileSync(typesPath, "utf8");
   const replaced = types.replace(/from "@sockpit\/protocol"/, 'from "./protocol.js"');
   if (replaced === types) throw new Error("dist/types.d.ts : import de @sockpit/protocol introuvable");
   writeFileSync(typesPath, replaced);
   for (const f of ["index.d.ts", "register.d.ts", "size.d.ts", "types.d.ts", "protocol.d.ts"]) {
-    if (readFileSync(join(dist, f), "utf8").includes("@sockpit/protocol\"")) throw new Error(`dist/${f} dépend encore de @sockpit/protocol`);
+    if (readFileSync(join(dist, f), "utf8").includes("@sockpit/protocol\"")) throw new Error(`dist/${f} still depends on @sockpit/protocol`);
   }
 
-  // 3. Vérification : copie et original assignables dans les deux sens.
+  // 3. Check: copy and original assignable both ways.
   const check = join(tmp, "check.ts");
   writeFileSync(join(tmp, "protocol.d.ts"), protocolDts);
   writeFileSync(check, `import type * as O from "@sockpit/protocol";\nimport type * as C from "./protocol.js";\n` +
@@ -78,9 +78,9 @@ try {
   p = program([check]);
   const diags = ts.getPreEmitDiagnostics(p);
   if (diags.length) {
-    throw new Error("types recopiés différents de l'original :\n" + ts.formatDiagnostics(diags, { getCanonicalFileName: (f) => f, getCurrentDirectory: () => root, getNewLine: () => "\n" }));
+    throw new Error("copied types differ from the original:\n" + ts.formatDiagnostics(diags, { getCanonicalFileName: (f) => f, getCurrentDirectory: () => root, getNewLine: () => "\n" }));
   }
-  console.log(`[flatten-types] ${NAMES.length} types recopiés dans dist/protocol.d.ts, identiques à @sockpit/protocol`);
+  console.log(`[flatten-types] ${NAMES.length} types copied to dist/protocol.d.ts, identical to @sockpit/protocol`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

@@ -1,21 +1,21 @@
 /**
- * Sockpit — collecteur.
+ * Sockpit — collector.
  *
- * - `POST /ingest` : lots du module (format v1, validés par le schéma TypeBox, taille bornée,
- *   jeton facultatif). La réponse dit au module si quelqu'un regarde (`detail`), s'il faut un
- *   instantané (`snapshot`) et s'il faut déclencher un enregistrement (`trigger`).
- * - Boîte noire : les lots des dernières minutes (5 par défaut) en mémoire, bornée en événements.
- * - `GET /live` (WebSocket) : la page reçoit les dernières secondes, puis les lots en direct,
- *   regroupés toutes les 100 ms. Tant qu'une page est ouverte, le module envoie le détail.
- * - `POST /api/trigger`, `GET /api/state` : bouton « enregistrer » et état pour la page.
- * - Sessions enregistrées en SQLite (`/api/sessions…`) : figer la boîte noire, enregistrer jusqu'à
- *   l'arrêt, ou automatiquement autour de chaque déclenchement du module (30 s avant, 30 s après).
- *   Résumé (`/summary`, JSON ou Markdown) et export d'une session en fichier SQLite autonome
- *   (`/export`), qui se décrit lui-même : à donner tel quel à une IA.
- * - Serveur MCP (`/mcp`) : une IA interroge les sessions avec des outils prédéfinis (mcp.ts).
- * - La page compilée (packages/web/dist) est servie à la racine.
+ * - `POST /ingest`: batches from the module (format v1, validated by the TypeBox schema, bounded size,
+ *   optional token). The reply tells the module whether someone is watching (`detail`), whether a
+ *   snapshot is needed (`snapshot`) and whether to trigger a recording (`trigger`).
+ * - Black box: batches of the last minutes (5 by default) in memory, bounded in events.
+ * - `GET /live` (WebSocket): the page receives the last seconds, then live batches,
+ *   grouped every 100 ms. As long as a page is open, the module sends detail.
+ * - `POST /api/trigger`, `GET /api/state`: "record" button and state for the page.
+ * - Sessions recorded in SQLite (`/api/sessions…`): freeze the black box, record until
+ *   stopped, or automatically around each module trigger (30 s before, 30 s after).
+ *   Summary (`/summary`, JSON or Markdown) and export of a session as a standalone SQLite file
+ *   (`/export`), which describes itself: hand it as is to an AI.
+ * - MCP server (`/mcp`): an AI queries sessions with predefined tools (mcp.ts).
+ * - The built page (packages/web/dist) is served at the root.
  *
- * Ne connaît que les notions génériques du format (espace, client, groupe) : rien de Socket.IO.
+ * Only knows the generic concepts of the format (space, client, group): nothing Socket.IO-specific.
  */
 
 import { createReadStream, existsSync } from "node:fs";
@@ -37,50 +37,50 @@ import { summaryMarkdown } from "./derive.js";
 import { registerAuth, registerSecurityHeaders, type Auth, type AuthOptions } from "./auth.js";
 
 export interface CollectorOptions {
-  /** jeton attendu dans `Authorization: Bearer …` sur /ingest ; absent = pas de vérification */
+  /** token expected in `Authorization: Bearer …` on /ingest; unset = no check */
   token?: string;
-  /** durée gardée en mémoire (boîte noire). Défaut : 5 minutes. */
+  /** duration kept in memory (black box). Default: 5 minutes. */
   blackBoxMs?: number;
-  /** nombre maximal d'événements gardés en mémoire, toutes durées confondues. Défaut : 2 000 000. */
+  /** maximum number of events kept in memory, whatever the duration. Default: 2,000,000. */
   maxEvents?: number;
-  /** durée envoyée à une page qui s'ouvre. Défaut : 30 s. */
+  /** duration sent to a page that opens. Default: 30 s. */
   historyMs?: number;
-  /** regroupement des lots vers les pages. Défaut : 100 ms. */
+  /** grouping of batches towards pages. Default: 100 ms. */
   liveIntervalMs?: number;
-  /** taille maximale d'un lot reçu (octets). Défaut : 16 Mio. */
+  /** maximum size of a received batch (bytes). Default: 16 MiB. */
   bodyLimit?: number;
-  /** dossier de la page compilée ; absent ou inexistant = pas de page servie */
+  /** folder of the built page; unset or missing = no page served */
   webRoot?: string;
-  /** journal de Fastify. Défaut : false. */
+  /** Fastify logger. Default: false. */
   logger?: boolean;
-  /** au-delà de ce volume en attente vers une page (octets), les lots sont sautés. Défaut : 8 Mio. */
+  /** beyond this volume pending towards a page (bytes), batches are skipped. Default: 8 MiB. */
   maxPending?: number;
-  /** fichier SQLite des sessions. Défaut : ":memory:" (perdues à l'arrêt). */
+  /** SQLite file for sessions. Default: ":memory:" (lost on exit). */
   dataPath?: string;
-  /** durée maximale d'un enregistrement. Défaut : 10 minutes. */
+  /** maximum duration of a recording. Default: 10 minutes. */
   maxRecordMs?: number;
-  /** enregistrement sur déclenchement : avant et après le `trigger`. Défaut : 30 s et 30 s. */
+  /** trigger recording: before and after the `trigger`. Default: 30 s and 30 s. */
   triggerBeforeMs?: number;
   triggerAfterMs?: number;
-  /** conservation des sessions terminées. Défaut : 30 jours et 10 sessions (les plus anciennes partent). */
+  /** retention of finished sessions. Default: 30 days and 10 sessions (oldest go first). */
   retentionMs?: number;
   maxSessions?: number;
   /**
-   * Accès à la page et à son API : sans mot de passe, noms d'hôte locaux seulement ; avec
-   * `password`, écran de connexion et cookie de session (auth.ts).
+   * Access to the page and its API: without a password, local host names only; with
+   * `password`, login screen and session cookie (auth.ts).
    */
   auth?: AuthOptions;
-  /** derrière un proxy inverse (HTTPS) : croire `X-Forwarded-For` / `X-Forwarded-Proto`. Défaut : false. */
+  /** behind a reverse proxy (HTTPS): trust `X-Forwarded-For` / `X-Forwarded-Proto`. Default: false. */
   trustProxy?: boolean;
-  /** serveur MCP sur `/mcp` (actif par défaut) ; false pour le couper */
+  /** MCP server on `/mcp` (on by default); false to turn it off */
   mcp?: false | {
-    /** jeton exigé (Authorization: Bearer …) ; absent = noms d'hôte locaux seulement */
+    /** required token (Authorization: Bearer …); unset = local host names only */
     token?: string;
-    /** noms d'hôte acceptés sans jeton, en plus des noms locaux */
+    /** host names accepted without a token, in addition to local names */
     allowedHosts?: string[];
-    /** outils qui enregistrent ou déclenchent (désactivés par défaut) */
+    /** tools that record or trigger (disabled by default) */
     write?: boolean;
-    /** limites de ces outils ; défaut : 2 min par enregistrement, 20 enregistrements et 10 déclenchements par heure */
+    /** limits of these tools; default: 2 min per recording, 20 recordings and 10 triggers per hour */
     limits?: Partial<McpWriteLimits>;
   };
 }
@@ -98,7 +98,7 @@ interface Stored {
 
 export interface Collector {
   app: FastifyInstance;
-  /** pages ouvertes */
+  /** open pages */
   viewers(): number;
   stats(): { agents: AgentSummary[]; stored: number; storedEvents: number; viewers: number; rejected: number };
   sessions: SessionStore;
@@ -106,7 +106,7 @@ export interface Collector {
   close(): Promise<void>;
 }
 
-/** Couper au-delà de cette taille un lot envoyé à une page qui s'ouvre (en événements). */
+/** Above this size, cut a batch sent to a page that opens (in events). */
 const MAX_HISTORY_EVENTS = 300_000;
 
 export async function createCollector(options: CollectorOptions = {}): Promise<Collector> {
@@ -131,11 +131,11 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   registerSecurityHeaders(app);
   const auth = await registerAuth(app, options.auth);
 
-  /* ----- État ----- */
+  /* ----- State ----- */
 
   const agents = new Map<string, AgentSummary>();
   const lastSeq = new Map<string, number>();
-  /** déclenchement demandé par la page, à transmettre à chaque agent au prochain lot */
+  /** trigger requested by the page, to pass on to each agent with its next batch */
   const pendingTrigger = new Map<string, string>();
   let blackBox: Stored[] = [];
   let head = 0;
@@ -168,14 +168,14 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     return out.reverse();
   };
 
-  /* ----- Réception des lots ----- */
+  /* ----- Receiving batches ----- */
 
   app.post("/ingest", { schema: { body: BatchSchema } }, async (req, reply) => {
     if (token) {
       const got = Buffer.from(String(req.headers.authorization ?? ""));
       if (got.length !== token.length || !timingSafeEqual(got, token)) {
         rejected++;
-        return reply.code(401).send({ error: "jeton invalide" });
+        return reply.code(401).send({ error: "invalid token" });
       }
     }
     const batch = req.body as Batch;
@@ -204,18 +204,18 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     try {
       record(batch, now);
     } catch (err) {
-      // Un échec d'écriture des sessions ne doit pas priver le module de sa réponse.
-      app.log.error(err, "enregistrement d'un lot dans les sessions");
+      // A failure to write sessions must not deprive the module of its reply.
+      app.log.error(err, "writing a batch to sessions");
     }
 
     const res: CollectorReply = {};
-    // Détail tant qu'une page regarde ou qu'un enregistrement est en cours (lancé par l'API ou une
-    // IA, sans page ouverte : sinon le module resterait en veille et la session sans détail).
+    // Detail while a page is watching or a recording is in progress (started by the API or an
+    // AI, with no page open: otherwise the module would stay idle and the session without detail).
     if (sockets.size > 0 || active.size > 0) res.detail = true;
-    // Collecteur (re)lancé après le module : l'état complet manque.
+    // Collector (re)started after the module: the full state is missing.
     if (unknown && !batch.snapshot) res.snapshot = true;
-    // Enregistrement qui commence : un instantané au début, pour que la relecture sache tout de
-    // suite qui est dans quel groupe (sinon jusqu'à 10 s sans état).
+    // Recording starting: a snapshot at the beginning, so the replay knows right away
+    // who is in which group (otherwise up to 10 s without state).
     if (snapshotWanted.delete(batch.agent.id) && !batch.snapshot) res.snapshot = true;
     const trig = pendingTrigger.get(batch.agent.id);
     if (trig !== undefined) {
@@ -227,12 +227,12 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
 
   /* ----- Sessions ----- */
 
-  /** Conservation : à chaque fin de session et toutes les heures (sessions trop anciennes). */
+  /** Retention: at the end of each session and every hour (sessions too old). */
   const pruneSessions = () => store.prune(Date.now() - retentionMs, maxSessions);
 
-  /** enregistrements en cours : id → fin prévue, et genre */
+  /** recordings in progress: id → planned end, and kind */
   const active = new Map<number, { until: number; kind: SessionKind; startedAt: number }>();
-  /** agents à qui demander un instantané à leur prochain lot (début d'un enregistrement) */
+  /** agents to ask for a snapshot with their next batch (start of a recording) */
   const snapshotWanted = new Set<string>();
   const askSnapshots = () => { for (const id of agents.keys()) snapshotWanted.add(id); };
 
@@ -248,14 +248,14 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       store.finish(id, at);
       pruneSessions();
     } catch (err) {
-      app.log.error(err, "fin d'une session");
+      app.log.error(err, "ending a session");
     }
     announce();
   };
 
   /**
-   * Copie de la boîte noire depuis `from` (heure de réception) ; le début de la session devient
-   * le premier événement copié (la boîte noire peut couvrir moins que demandé).
+   * Copy of the black box from `from` (reception time); the start of the session becomes
+   * the first copied event (the black box may cover less than requested).
    */
   const copyBlackBox = (id: number, from: number) => {
     const items: Stored[] = [];
@@ -271,7 +271,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     if (first !== Infinity) store.setStart(id, first);
   };
 
-  /** Chaque lot reçu : ajouté aux enregistrements en cours ; un `trigger` en démarre un. */
+  /** Each received batch: added to the recordings in progress; a `trigger` starts one. */
   function record(batch: Batch, now: number) {
     for (const [id, r] of active) {
       if (now > r.until) finish(id, r.until);
@@ -282,29 +282,29 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const reason = `${trig.source}: ${trig.reason}`;
     for (const [, r] of active) {
       if (r.kind !== "trigger") continue;
-      // Déjà en cours : on prolonge (dans la limite de durée), sans nouvelle session.
+      // Already in progress: extend it (within the duration limit), no new session.
       r.until = Math.min(Math.max(r.until, now + triggerAfterMs), r.startedAt + maxRecordMs);
       return;
     }
     const from = now - triggerBeforeMs;
     const s = store.create("", "trigger", from, now + triggerAfterMs, reason);
     active.set(s.id, { until: now + triggerAfterMs, kind: "trigger", startedAt: now });
-    // Le lot courant est déjà dans la boîte noire : la copie l'inclut.
+    // The current batch is already in the black box: the copy includes it.
     copyBlackBox(s.id, from);
     announce();
   }
 
-  // Fin des enregistrements quand plus aucun lot n'arrive (jeu arrêté après une erreur).
+  // End recordings when no more batches arrive (game stopped after an error).
   let ticks = 0;
   const sessionTimer = setInterval(() => {
     const now = Date.now();
     for (const [id, r] of active) if (now > r.until) finish(id, r.until);
-    // Pendant un enregistrement : la page voit sa taille grandir.
+    // During a recording: the page sees its size grow.
     if (active.size && ++ticks % 2 === 0) announce();
   }, 1_000);
   sessionTimer.unref();
-  // Sessions d'une version précédente (lots seulement) : rangées en arrière-plan, par paquets,
-  // sans bloquer la réception des lots.
+  // Sessions from a previous version (batches only): converted in the background, in chunks,
+  // without blocking batch reception.
   let backfillTimer: ReturnType<typeof setTimeout> | undefined;
   const backfill = () => {
     backfillTimer = undefined;
@@ -312,7 +312,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     try {
       more = store.backfillStep();
     } catch (err) {
-      app.log.error(err, "conversion d'une ancienne session");
+      app.log.error(err, "converting an old session");
     }
     if (more) {
       backfillTimer = setTimeout(backfill, 5);
@@ -333,9 +333,9 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   app.get("/api/sessions/:id", { schema: { params: Id } }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
     const session = store.get(id);
-    if (!session) return reply.code(404).send({ error: "session inconnue" });
-    if (!session.indexed) return reply.code(409).send({ error: "session en cours de conversion : réessayer dans un instant" });
-    // Lots reconstitués à partir des événements rangés (les lots bruts ne sont pas gardés).
+    if (!session) return reply.code(404).send({ error: "unknown session" });
+    if (!session.indexed) return reply.code(409).send({ error: "session being converted: try again in a moment" });
+    // Batches rebuilt from the stored events (raw batches are not kept).
     return reply.type("application/json").send(JSON.stringify({ session, batches: store.replay(id) }));
   });
 
@@ -344,7 +344,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
     const sum = store.summary(id);
-    if (!sum) return reply.code(404).send({ error: "session inconnue" });
+    if (!sum) return reply.code(404).send({ error: "unknown session" });
     if ((req.query as { format?: string }).format === "md") return reply.type("text/markdown; charset=utf-8").send(summaryMarkdown(sum));
     return sum;
   });
@@ -354,8 +354,8 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
     const s = store.get(id);
-    if (!s) return reply.code(404).send({ error: "session inconnue" });
-    if (!s.indexed) return reply.code(409).send({ error: "session en cours de conversion : réessayer dans un instant" });
+    if (!s) return reply.code(404).send({ error: "unknown session" });
+    if (!s.indexed) return reply.code(409).send({ error: "session being converted: try again in a moment" });
     const dir = await mkdtemp(join(tmpdir(), "sockpit-export-"));
     const file = join(dir, "session.db");
     try {
@@ -373,7 +373,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       .send(stream);
   });
 
-  /** Fige les dernières secondes de la boîte noire en session ; undefined si elle est vide. */
+  /** Freezes the last seconds of the black box into a session; undefined if it is empty. */
   const freezeNow = (seconds: number, name: string, origin: SessionOrigin) => {
     const now = Date.now();
     const from = now - Math.min(seconds * 1000, blackBoxMs);
@@ -392,7 +392,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   }, async (req, reply) => {
     const q = req.query as { name?: string; seconds?: number };
     const s = freezeNow(q.seconds ?? Infinity, q.name ?? "", "user");
-    if (!s) return reply.code(409).send({ error: "boîte noire vide" });
+    if (!s) return reply.code(409).send({ error: "black box empty" });
     return s;
   });
 
@@ -407,7 +407,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
 
   app.post("/api/sessions/:id/stop", { schema: { params: Id } }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
-    if (!active.has(id)) return reply.code(409).send({ error: "pas d'enregistrement en cours pour cette session" });
+    if (!active.has(id)) return reply.code(409).send({ error: "no recording in progress for this session" });
     finish(id, Date.now());
     return store.get(id);
   });
@@ -415,29 +415,29 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   app.delete("/api/sessions/:id", { schema: { params: Id } }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
     active.delete(id);
-    if (!store.delete(id)) return reply.code(404).send({ error: "session inconnue" });
+    if (!store.delete(id)) return reply.code(404).send({ error: "unknown session" });
     announce();
     return { deleted: id };
   });
 
-  /* ----- API pour la page ----- */
+  /* ----- API for the page ----- */
 
   app.get("/api/state", async () => ({ t: Date.now(), viewers: sockets.size, blackBoxMs, agents: [...agents.values()] }));
 
   app.post("/api/trigger", {
     schema: { querystring: Type.Object({ reason: Type.Optional(Type.String({ maxLength: MAX_REASON_LENGTH })) }) },
   }, async (req) => {
-    const reason = (req.query as { reason?: string }).reason || "bouton de la page";
+    const reason = (req.query as { reason?: string }).reason || "page button";
     for (const id of agents.keys()) pendingTrigger.set(id, reason);
     return { agents: agents.size, reason };
   });
 
-  /* ----- Serveur MCP (IA) ----- */
+  /* ----- MCP server (AI) ----- */
 
   if (options.mcp !== false) {
     const m = options.mcp ?? {};
     const limits: McpWriteLimits = { maxRecordMs: 120_000, recordingsPerHour: 20, triggersPerHour: 10, ...m.limits };
-    /** heures des actions de l'IA dans la dernière heure */
+    /** times of the AI's actions in the last hour */
     const recordings: number[] = [];
     const triggers: number[] = [];
     let aiRecording: number | undefined;
@@ -445,15 +445,15 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       const now = Date.now();
       while (list.length && list[0] < now - 3600_000) list.shift();
       if (list.length >= max) {
-        throw new QueryError(`limite atteinte : ${max} ${what} par heure pour une IA ; prochain possible à ${new Date(list[0] + 3600_000).toISOString()}`);
+        throw new QueryError(`limit reached: ${max} ${what} per hour for an AI; next one possible at ${new Date(list[0] + 3600_000).toISOString()}`);
       }
       list.push(now);
       return max - list.length;
     };
     const write: McpWriteActions | undefined = m.write ? {
       record(name, ms) {
-        if (aiRecording !== undefined && active.has(aiRecording)) throw new QueryError(`un enregistrement lancé par une IA est déjà en cours (session ${aiRecording}) : stop_recording d'abord`);
-        const left = quota(recordings, limits.recordingsPerHour, "enregistrements");
+        if (aiRecording !== undefined && active.has(aiRecording)) throw new QueryError(`a recording started by an AI is already in progress (session ${aiRecording}): stop_recording first`);
+        const left = quota(recordings, limits.recordingsPerHour, "recordings");
         const now = Date.now();
         const until = now + Math.min(ms, limits.maxRecordMs);
         const s = store.create(name, "manual", now, until, null, "mcp");
@@ -464,32 +464,32 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
         return { session: s, ends_at: new Date(until).toISOString(), recordings_left_this_hour: left };
       },
       stop() {
-        if (aiRecording === undefined || !active.has(aiRecording)) throw new QueryError("aucun enregistrement lancé par une IA n'est en cours");
+        if (aiRecording === undefined || !active.has(aiRecording)) throw new QueryError("no recording started by an AI is in progress");
         const id = aiRecording;
         aiRecording = undefined;
         finish(id, Date.now());
-        return { session: store.get(id), next: "session_summary pour la lire" };
+        return { session: store.get(id), next: "session_summary to read it" };
       },
       freeze(seconds, name) {
-        const left = quota(recordings, limits.recordingsPerHour, "enregistrements");
+        const left = quota(recordings, limits.recordingsPerHour, "recordings");
         const s = freezeNow(seconds, name, "mcp");
         if (!s) {
           recordings.pop();
-          throw new QueryError("boîte noire vide : aucun lot reçu du module ces dernières minutes");
+          throw new QueryError("black box empty: no batch received from the module in the last minutes");
         }
         return { session: s, recordings_left_this_hour: left };
       },
       trigger(reason) {
-        if (agents.size === 0) throw new QueryError("aucun module branché sur ce collecteur");
-        const left = quota(triggers, limits.triggersPerHour, "déclenchements");
-        for (const id of agents.keys()) pendingTrigger.set(id, `IA : ${reason}`.slice(0, MAX_REASON_LENGTH));
-        return { agents: agents.size, reason, triggers_left_this_hour: left, next: "une session « déclenchement » apparaît dans list_sessions dès le prochain lot du module" };
+        if (agents.size === 0) throw new QueryError("no module attached to this collector");
+        const left = quota(triggers, limits.triggersPerHour, "triggers");
+        for (const id of agents.keys()) pendingTrigger.set(id, `AI: ${reason}`.slice(0, MAX_REASON_LENGTH));
+        return { agents: agents.size, reason, triggers_left_this_hour: left, next: "a \"trigger\" session appears in list_sessions with the module's next batch" };
       },
     } : undefined;
     registerMcp(app, store, { token: m.token, allowedHosts: m.allowedHosts, write });
   }
 
-  /* ----- Pages en direct ----- */
+  /* ----- Live pages ----- */
 
   await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
   app.get("/live", { websocket: true }, (socket) => {
@@ -511,7 +511,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     outbox = [];
     const text = JSON.stringify(msg);
     for (const s of sockets) {
-      // Page trop lente : on saute ce paquet de lots plutôt que d'accumuler en mémoire.
+      // Page too slow: skip this group of batches rather than pile them up in memory.
       if (s.bufferedAmount > maxPending) {
         s.skipped += msg.batches.length;
         continue;
@@ -549,7 +549,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
         try {
           store.finish(id, Math.min(now, r.until));
         } catch (err) {
-          app.log.error(err, "fin d'une session à l'arrêt");
+          app.log.error(err, "ending a session on shutdown");
         }
       }
       for (const s of sockets) s.close();
@@ -567,7 +567,7 @@ interface LiveSocket {
   on(event: "close" | "error", fn: () => void): void;
 }
 
-/** Nom du fichier exporté : sockpit-2026-12-01T14-02-03-raison.db (ASCII seulement). */
+/** Exported file name: sockpit-2026-12-01T14-02-03-reason.db (ASCII only). */
 export function exportName(s: SessionInfo): string {
   const date = new Date(s.startedAt).toISOString().slice(0, 19).replace(/:/g, "-");
   const what = (s.name || s.reason || s.kind).normalize("NFD").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).toLowerCase();

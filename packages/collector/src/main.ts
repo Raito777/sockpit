@@ -1,32 +1,32 @@
 #!/usr/bin/env node
 /**
- * Lance le collecteur.
+ * Starts the collector.
  *
- *   node packages/collector/dist/main.js        (ou npm run collector à la racine, sans compiler)
+ *   node packages/collector/dist/main.js        (or npm run collector at the root, without building)
  *
- * Variables d'environnement :
- *   PORT                    port (défaut 4700) ; le module envoie à http://127.0.0.1:4700/ingest
- *   HOST                    adresse d'écoute (défaut 127.0.0.1 : local seulement ; 0.0.0.0 dans l'image Docker)
- *   SOCKPIT_PASSWORD        mot de passe de la page. Absent : la page et son API ne répondent qu'aux noms
- *                           d'hôte locaux (localhost, 127.0.0.1, [::1]) ; obligatoire pour l'ouvrir d'ailleurs
- *   SOCKPIT_HOSTS           noms d'hôte acceptés sans mot de passe en plus des noms locaux (séparés par des virgules)
- *   SOCKPIT_TRUST_PROXY     1 : derrière un proxy inverse en HTTPS (X-Forwarded-Proto, X-Forwarded-For)
- *   SOCKPIT_TOKEN           jeton attendu du module (Authorization: Bearer …) ; absent = pas de vérification
- *   SOCKPIT_BLACKBOX_MS     durée gardée en mémoire (défaut 300 000 = 5 minutes)
- *   SOCKPIT_WEB_ROOT        dossier de la page compilée (défaut : packages/web/dist)
- *   SOCKPIT_DATA            fichier SQLite des sessions enregistrées (défaut : data/sockpit.db
- *                           dans le dossier courant ; /data/sockpit.db dans l'image Docker)
- *   SOCKPIT_RETENTION_DAYS  conservation des sessions (défaut 30 jours)
- *   SOCKPIT_MAX_SESSIONS    nombre de sessions gardées (défaut 10 ; au-delà, les plus anciennes partent)
- *   SOCKPIT_MCP             off : pas de serveur MCP (/mcp) pour les IA
- *   SOCKPIT_MCP_TOKEN       jeton exigé par /mcp (Authorization: Bearer …). Obligatoire si HOST n'est
- *                           pas local (sinon /mcp reste coupé) ; sans jeton, noms d'hôte locaux seulement
- *   SOCKPIT_MCP_HOSTS       noms d'hôte acceptés sans jeton en plus des noms locaux (séparés par des virgules)
- *   SOCKPIT_MCP_WRITE       1 : outils qui enregistrent ou déclenchent (2 min par enregistrement au plus,
- *                           20 enregistrements et 10 déclenchements par heure)
+ * Environment variables:
+ *   PORT                    port (default 4700); the module sends to http://127.0.0.1:4700/ingest
+ *   HOST                    listen address (default 127.0.0.1: local only; 0.0.0.0 in the Docker image)
+ *   SOCKPIT_PASSWORD        page password. Unset: the page and its API only answer on local host
+ *                           names (localhost, 127.0.0.1, [::1]); required to open it from elsewhere
+ *   SOCKPIT_HOSTS           host names accepted without a password in addition to local names (comma-separated)
+ *   SOCKPIT_TRUST_PROXY     1: behind an HTTPS reverse proxy (X-Forwarded-Proto, X-Forwarded-For)
+ *   SOCKPIT_TOKEN           token expected from the module (Authorization: Bearer …); unset = no check
+ *   SOCKPIT_BLACKBOX_MS     duration kept in memory (default 300,000 = 5 minutes)
+ *   SOCKPIT_WEB_ROOT        folder of the built page (default: packages/web/dist)
+ *   SOCKPIT_DATA            SQLite file of recorded sessions (default: data/sockpit.db
+ *                           in the current folder; /data/sockpit.db in the Docker image)
+ *   SOCKPIT_RETENTION_DAYS  session retention (default 30 days)
+ *   SOCKPIT_MAX_SESSIONS    number of sessions kept (default 10; beyond it, the oldest go first)
+ *   SOCKPIT_MCP             off: no MCP server (/mcp) for AIs
+ *   SOCKPIT_MCP_TOKEN       token required by /mcp (Authorization: Bearer …). Required if HOST is
+ *                           not local (otherwise /mcp stays off); without a token, local host names only
+ *   SOCKPIT_MCP_HOSTS       host names accepted without a token in addition to local names (comma-separated)
+ *   SOCKPIT_MCP_WRITE       1: tools that record or trigger (2 min per recording at most,
+ *                           20 recordings and 10 triggers per hour)
  *
- * node:sqlite est encore « expérimental » : lancer avec --disable-warning=ExperimentalWarning
- * (fait par npm start et l'image Docker) pour ne pas afficher l'avertissement.
+ * node:sqlite is still "experimental": start with --disable-warning=ExperimentalWarning
+ * (done by npm start and the Docker image) to hide the warning.
  */
 
 import { mkdirSync } from "node:fs";
@@ -48,20 +48,20 @@ let mcpNote: string;
 let mcp: CollectorOptions["mcp"];
 if (env.SOCKPIT_MCP === "off") {
   mcp = false;
-  mcpNote = "serveur MCP coupé (SOCKPIT_MCP=off)";
+  mcpNote = "MCP server off (SOCKPIT_MCP=off)";
 } else if (!local && !mcpToken) {
   mcp = false;
-  mcpNote = `serveur MCP coupé : le collecteur écoute sur ${host}, il faut un jeton (SOCKPIT_MCP_TOKEN)`;
+  mcpNote = `MCP server off: the collector listens on ${host}, a token is required (SOCKPIT_MCP_TOKEN)`;
 } else {
   const write = env.SOCKPIT_MCP_WRITE === "1";
   mcp = { token: mcpToken, write, allowedHosts: env.SOCKPIT_MCP_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean) };
-  mcpNote = `serveur MCP pour les IA : /mcp${mcpToken ? " (jeton exigé)" : " (local seulement)"}${write ? ", outils d'enregistrement activés" : ", lecture seule"}`;
+  mcpNote = `MCP server for AIs: /mcp${mcpToken ? " (token required)" : " (local only)"}${write ? ", recording tools enabled" : ", read-only"}`;
 }
 
 const password = env.SOCKPIT_PASSWORD || undefined;
 const pageNote = password
-  ? "page protégée par mot de passe (SOCKPIT_PASSWORD)"
-  : `page sans mot de passe : accessible seulement par localhost${env.SOCKPIT_HOSTS ? ` et ${env.SOCKPIT_HOSTS}` : ""}`;
+  ? "page protected by a password (SOCKPIT_PASSWORD)"
+  : `page without a password: only reachable via localhost${env.SOCKPIT_HOSTS ? ` and ${env.SOCKPIT_HOSTS}` : ""}`;
 
 const collector = await createCollector({
   auth: { password, allowedHosts: env.SOCKPIT_HOSTS?.split(",").map((h) => h.trim()).filter(Boolean) },
@@ -75,13 +75,13 @@ const collector = await createCollector({
   webRoot,
 });
 await collector.app.listen({ port, host });
-console.log(`[sockpit] sessions enregistrées dans ${dataPath}`);
+console.log(`[sockpit] sessions recorded in ${dataPath}`);
 console.log(`[sockpit] ${pageNote}`);
 console.log(`[sockpit] ${mcpNote}`);
 if (!local && !env.SOCKPIT_TOKEN) {
-  console.warn(`[sockpit] attention : le collecteur écoute sur ${host} sans SOCKPIT_TOKEN, toute machine qui l'atteint peut lui envoyer des lots`);
+  console.warn(`[sockpit] warning: the collector listens on ${host} without SOCKPIT_TOKEN, any machine that reaches it can send it batches`);
 }
-console.log(`[sockpit] collecteur sur http://${host === "0.0.0.0" ? "localhost" : host}:${port} — module : SOCKPIT_URL=http://127.0.0.1:${port}/ingest${env.SOCKPIT_TOKEN ? " (jeton exigé)" : ""}`);
+console.log(`[sockpit] collector on http://${host === "0.0.0.0" ? "localhost" : host}:${port} — module: SOCKPIT_URL=http://127.0.0.1:${port}/ingest${env.SOCKPIT_TOKEN ? " (token required)" : ""}`);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {

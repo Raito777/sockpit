@@ -1,6 +1,6 @@
 /**
- * De bout en bout : le vrai module (sur un faux Socket.IO) envoie au vrai collecteur, une page
- * ouverte reçoit le détail ; le bouton de la page déclenche un enregistrement dans le module.
+ * End to end: the real module (on a fake Socket.IO) sends to the real collector, an open
+ * page receives detail; the page's button triggers a recording in the module.
  */
 
 import { test } from "node:test";
@@ -24,12 +24,12 @@ class FakeSocket extends EventEmitter {
 async function until(cond: () => boolean, ms = 5_000) {
   const end = Date.now() + ms;
   while (!cond()) {
-    if (Date.now() > end) throw new Error("délai dépassé");
+    if (Date.now() > end) throw new Error("timed out");
     await sleep(20);
   }
 }
 
-test("module → collecteur → page, puis bouton « enregistrer » → module", async () => {
+test("module → collector → page, then \"record\" button → module", async () => {
   const c = await createCollector({ liveIntervalMs: 20 });
   await c.app.listen({ port: 0, host: "127.0.0.1" });
   const port = (c.app.server.address() as { port: number }).port;
@@ -44,7 +44,7 @@ test("module → collecteur → page, puis bouton « enregistrer » → module",
   ws.on("message", (d) => messages.push(JSON.parse(String(d))));
   try {
     await new Promise((r) => ws.once("open", r));
-    // La page est ouverte : le module passe en détail à la réponse suivante.
+    // The page is open: the module switches to detail with the next reply.
     await until(() => observer.stats().mode === "detail");
     const a = new FakeSocket("A");
     nsp.sockets.set("A", a);
@@ -52,10 +52,10 @@ test("module → collecteur → page, puis bouton « enregistrer » → module",
     a.receive("move");
     const batches = () => messages.flatMap((m) => (m.type === "batches" ? m.batches : m.type === "hello" ? m.history : [])) as Batch[];
     await until(() => batches().some((b) => b.events.some((e) => e.k === "in" && e.ev === "move")));
-    assert.ok(batches().some((b) => b.snapshot), "instantané reçu par la page");
+    assert.ok(batches().some((b) => b.snapshot), "snapshot received by the page");
 
-    await fetch(`http://127.0.0.1:${port}/api/trigger?reason=essai`, { method: "POST" });
-    await until(() => batches().some((b) => b.events.some((e) => e.k === "trigger" && e.reason === "essai" && e.source === "collector")));
+    await fetch(`http://127.0.0.1:${port}/api/trigger?reason=test`, { method: "POST" });
+    await until(() => batches().some((b) => b.events.some((e) => e.k === "trigger" && e.reason === "test" && e.source === "collector")));
     assert.equal(c.stats().agents[0].gaps, 0);
 
     ws.close();

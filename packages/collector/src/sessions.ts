@@ -1,17 +1,17 @@
 /**
- * Sessions enregistrées, en SQLite (node:sqlite, sans dépendance).
+ * Recorded sessions, in SQLite (node:sqlite, no dependency).
  *
- * Trois façons d'enregistrer :
- * - « figer » : copier tout ou partie de la boîte noire (les dernières minutes) ;
- * - « enregistrer » : à partir de maintenant, jusqu'à l'arrêt (10 minutes au plus) ;
- * - « déclenchement » : un événement `trigger` du module (erreur, appel du jeu, anomalie, bouton)
- *   enregistre les 30 s qui précèdent et les 30 s qui suivent.
+ * Three ways to record:
+ * - "freeze": copy all or part of the black box (the last minutes);
+ * - "record": from now on, until stopped (10 minutes at most);
+ * - "trigger": a `trigger` event from the module (error, call from the game, anomaly, button)
+ *   records the 30 s before and the 30 s after.
  *
- * Les événements de chaque lot sont rangés une ligne par événement (`events`), avec les compteurs, les
- * instantanés et les agents ; `batches` garde une ligne par lot reçu (veille, pertes). Les lots bruts ne
- * sont pas gardés : la relecture dans la page les reconstitue (`replay`). À la
- * fin d'une session : appartenances aux groupes, joueurs et résumé (`derive.ts`). Le fichier se
- * décrit lui-même (`schema.ts`) : il peut être donné tel quel à une IA.
+ * Each batch's events are stored one row per event (`events`), along with counters,
+ * snapshots and agents; `batches` keeps one row per received batch (idle, losses). Raw batches are
+ * not kept: replay in the page rebuilds them (`replay`). At the
+ * end of a session: group memberships, players and summary (`derive.ts`). The file
+ * describes itself (`schema.ts`): it can be handed as is to an AI.
  */
 
 import { rmSync, statSync } from "node:fs";
@@ -21,7 +21,7 @@ import { ADDED_COLUMNS, COLUMNS, DDL, DROPPED_INDEXES, META, README, SCHEMA_VERS
 import { Aggregate, deriveSession } from "./derive.js";
 
 export type SessionKind = "freeze" | "manual" | "trigger";
-/** qui a lancé la session : la page ou l'API, le module (déclenchement), une IA (MCP) */
+/** who started the session: the page or the API, the module (trigger), an AI (MCP) */
 export type SessionOrigin = "user" | "trigger" | "mcp";
 
 export interface SessionInfo {
@@ -29,30 +29,30 @@ export interface SessionInfo {
   name: string;
   kind: SessionKind;
   origin: SessionOrigin;
-  /** raison du déclenchement (`source: raison`), pour une session « déclenchement » */
+  /** trigger reason (`source: reason`), for a "trigger" session */
   reason: string | null;
-  /** heure de début couverte (ms) */
+  /** start time covered (ms) */
   startedAt: number;
-  /** fin effective ; null tant que l'enregistrement continue */
+  /** actual end; null while the recording continues */
   endedAt: number | null;
-  /** fin prévue (arrêt automatique) */
+  /** planned end (automatic stop) */
   until: number | null;
   batches: number;
   events: number;
-  /** false : ancienne session dont les événements sont encore en cours de rangement */
+  /** false: old session whose events are still being stored */
   indexed: boolean;
   /**
-   * Place occupée dans le fichier (octets), estimée : la place utilisée du fichier répartie entre
-   * les sessions selon leur nombre d'événements (événements et index en font l'essentiel).
+   * Space taken in the file (bytes), estimated: the file's used space split between
+   * sessions according to their number of events (events and indexes make up most of it).
    */
   bytes: number;
 }
 
-/** Taille du fichier des sessions. */
+/** Size of the sessions file. */
 export interface StorageInfo {
-  /** fichier SQLite et son journal (WAL), en octets */
+  /** SQLite file and its journal (WAL), in bytes */
   fileBytes: number;
-  /** place libre dans le fichier (sessions supprimées), réutilisée par les suivantes */
+  /** free space in the file (deleted sessions), reused by the next ones */
   freeBytes: number;
 }
 
@@ -71,22 +71,22 @@ const SESSION_COLUMNS = "id, name, kind, origin, reason, started_at, ended_at, u
 export class SessionStore {
   readonly db: DatabaseSync;
   private readonly st: Record<string, StatementSync>;
-  /** transaction ouverte par l'écriture des lots, validée au plus tard après `commitMs` */
+  /** transaction opened by writing batches, committed at the latest after `commitMs` */
   private open = false;
-  /** fichier d'une version précédente : `batches.body` (lots bruts) existe encore, le temps de la conversion */
+  /** file from a previous version: `batches.body` (raw batches) still exists, while converting */
   private hasBody: boolean;
-  /** totaux des sessions créées depuis le lancement, tenus à jour à chaque lot */
+  /** totals of the sessions created since startup, kept up to date with each batch */
   private readonly aggregates = new Map<number, Aggregate>();
   private commitTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
-   * `path` : fichier SQLite, ou ":memory:" (tests). Les lots sont validés par paquets, au plus
-   * tard après `commitMs` (une validation par lot coûtait le double : les index par client et par
-   * type sont réécrits à chaque validation) ; un arrêt brutal perd au plus ce délai.
+   * `path`: SQLite file, or ":memory:" (tests). Batches are committed in groups, at the
+   * latest after `commitMs` (one commit per batch cost twice as much: the per-client and per-type
+   * indexes are rewritten on each commit); a hard stop loses at most that delay.
    */
   constructor(readonly path: string, private readonly commitMs = 1_000) {
     this.db = new DatabaseSync(path);
-    // Cache de 64 Mo : les pages des index restent en mémoire pendant un long enregistrement.
+    // 64 MB cache: index pages stay in memory during a long recording.
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -65536;");
     migrate(this.db);
     this.hasBody = hasColumn(this.db, "batches", "body");
@@ -125,9 +125,9 @@ export class SessionStore {
       indexedDone: this.db.prepare("UPDATE sessions SET indexed = 1 WHERE id = ?"),
       underived: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND indexed = 1 AND derived = 0"),
     };
-    // Sessions restées ouvertes à l'arrêt précédent du collecteur : closes à leur dernier lot.
+    // Sessions left open when the collector last stopped: closed at their last batch.
     for (const r of this.st.open.all() as unknown as Row[]) this.finish(r.id, r.until ?? r.started_at);
-    // Sessions terminées sans résumé (arrêt brutal pendant le calcul).
+    // Sessions finished without a summary (hard stop during the computation).
     for (const r of this.st.underived.all() as { id: number }[]) this.derive(r.id);
   }
 
@@ -139,19 +139,19 @@ export class SessionStore {
     return this.get(id)!;
   }
 
-  /** Un lot : gardé tel quel et rangé (événements, compteurs, instantané). */
+  /** One batch: kept as is and stored (events, counters, snapshot). */
   append(id: number, batch: Batch, at: number) {
     this.grouped(() => this.appendOne(id, batch, at));
   }
 
-  /** Plusieurs lots d'un coup (copie de la boîte noire). */
+  /** Several batches at once (black box copy). */
   appendMany(id: number, items: { batch: Batch; at: number }[]) {
     this.grouped(() => {
       for (const { batch, at } of items) this.appendOne(id, batch, at);
     });
   }
 
-  /** Écriture dans la transaction groupée (ouverte au besoin, validée par une minuterie). */
+  /** Write in the grouped transaction (opened when needed, committed by a timer). */
   private grouped(fn: () => void) {
     if (!this.open) {
       this.db.exec("BEGIN");
@@ -162,7 +162,7 @@ export class SessionStore {
     try {
       fn();
     } catch (err) {
-      // Échec : tout ce qui n'était pas encore validé est perdu, plutôt qu'à moitié écrit.
+      // Failure: everything not yet committed is lost, rather than half written.
       this.open = false;
       clearTimeout(this.commitTimer);
       this.db.exec("ROLLBACK");
@@ -170,7 +170,7 @@ export class SessionStore {
     }
   }
 
-  /** Valide les lots en attente (avant toute autre écriture, lecture par un autre fichier, ou arrêt). */
+  /** Commits pending batches (before any other write, a read through another file, or a shutdown). */
   commit() {
     if (!this.open) return;
     clearTimeout(this.commitTimer);
@@ -184,11 +184,11 @@ export class SessionStore {
     this.index(id, batch);
   }
 
-  /** Range les événements, compteurs, instantané et agent d'un lot. */
+  /** Stores a batch's events, counters, snapshot and agent. */
   private index(id: number, batch: Batch) {
     const agent = batch.agent.id;
     this.st.agent.run(id, agent, batch.agent.host, batch.agent.pid, batch.agent.lib, batch.t, batch.events.length, batch.dropped, batch.mode === "watch" ? 1 : 0);
-    // Par paquets de lignes : un appel par événement coûtait le double au collecteur.
+    // In chunks of rows: one call per event cost the collector twice as much.
     const events = batch.events;
     let i = 0;
     for (; i + EVENTS_PER_INSERT <= events.length; i += EVENTS_PER_INSERT) {
@@ -220,13 +220,13 @@ export class SessionStore {
     }
   }
 
-  /** Début réellement couvert (premier événement copié), connu après la copie. */
+  /** Start actually covered (first copied event), known after the copy. */
   setStart(id: number, startedAt: number) {
     this.commit();
     this.st.start.run(startedAt, id);
   }
 
-  /** Fin de la session : appartenances, joueurs et résumé calculés. */
+  /** End of the session: memberships, players and summary computed. */
   finish(id: number, endedAt: number) {
     this.commit();
     if (this.st.finish.run(endedAt, id).changes === 0) return;
@@ -234,7 +234,7 @@ export class SessionStore {
     if (s?.indexed) this.derive(id);
   }
 
-  /** Calcule (ou recalcule) appartenances, joueurs et résumé d'une session. */
+  /** Computes (or recomputes) a session's memberships, players and summary. */
   derive(id: number) {
     const s = this.get(id);
     if (!s) return;
@@ -245,12 +245,12 @@ export class SessionStore {
     this.aggregates.delete(id);
   }
 
-  /** Résumé : celui calculé à la fin, ou calculé maintenant pour une session en cours. */
+  /** Summary: the one computed at the end, or computed now for a session in progress. */
   summary(id: number): Record<string, unknown> | undefined {
     const s = this.get(id);
     if (!s) return undefined;
     if (s.endedAt === null) {
-      // Session en cours : appartenances et joueurs à jour, sans figer le résumé.
+      // Session in progress: memberships and players up to date, without freezing the summary.
       let sum: Record<string, unknown> = {};
       this.transaction(() => {
         sum = deriveSession(this.db, id, this.aggregates.get(id));
@@ -259,19 +259,19 @@ export class SessionStore {
     }
     const r = this.st.getSummary.get(id) as { summary: string | null } | undefined;
     if (r?.summary) return JSON.parse(r.summary) as Record<string, unknown>;
-    if (!s.indexed) return { session: { id }, notes: ["session en cours de conversion (fichier d'une version précédente) : réessayer dans un instant"] };
+    if (!s.indexed) return { session: { id }, notes: ["session being converted (file from a previous version): try again in a moment"] };
     this.derive(id);
     return this.summary(id);
   }
 
   /**
-   * Conversion des sessions d'une version précédente (lots seulement) : range au plus `maxBatches`
-   * lots. Renvoie false quand il n'y a plus rien à convertir.
+   * Conversion of sessions from a previous version (batches only): stores at most `maxBatches`
+   * batches. Returns false when there is nothing left to convert.
    */
   backfillStep(maxBatches = 40): boolean {
     const p = this.st.pending.get() as { id: number; indexed_upto: number } | undefined;
     if (!p) {
-      // Tout est converti : les lots bruts de l'ancien fichier ne servent plus, place rendue au disque.
+      // Everything is converted: the old file's raw batches are no longer needed, space given back to the disk.
       if (this.hasBody) {
         this.commit();
         this.db.exec("ALTER TABLE batches DROP COLUMN body");
@@ -308,7 +308,7 @@ export class SessionStore {
     return (this.st.list.all() as unknown as Row[]).map((r) => toInfo(r, per));
   }
 
-  /** Taille du fichier, place libre comprise (le fichier ne rétrécit pas quand on supprime une session). */
+  /** File size, free space included (the file doesn't shrink when a session is deleted). */
   storage(): StorageInfo {
     const p = this.st.pages.get() as { pages: number; free: number; size: number };
     let wal = 0;
@@ -316,13 +316,13 @@ export class SessionStore {
       try {
         wal = statSync(`${this.path}-wal`).size;
       } catch {
-        // pas de journal
+        // no journal
       }
     }
     return { fileBytes: p.pages * p.size + wal, freeBytes: p.free * p.size };
   }
 
-  /** Place utilisée du fichier par événement enregistré (pour estimer la taille de chaque session). */
+  /** Used file space per recorded event (to estimate the size of each session). */
   private bytesPerEvent(): number {
     const p = this.st.pages.get() as { pages: number; free: number; size: number };
     const n = (this.st.totalEvents.get() as { n: number }).n;
@@ -330,15 +330,15 @@ export class SessionStore {
   }
 
   /**
-   * Lots au format v1 reconstitués pour la relecture dans la page : par agent, tranches de 100 ms
-   * (comme le module), avec instantanés, compteurs et événements perdus. Les événements sont
-   * exactement ceux reçus ; seul leur découpage en lots diffère.
+   * Format v1 batches rebuilt for replay in the page: per agent, 100 ms slices
+   * (like the module), with snapshots, counters and lost events. The events are
+   * exactly those received; only how they are split into batches differs.
    */
   replay(id: number): Batch[] {
     this.commit();
     const agents = new Map((this.db.prepare("SELECT agent, host, pid, lib FROM session_agents WHERE session_id = ?").all(id) as
       { agent: string; host: string; pid: number; lib: string }[]).map((a) => [a.agent, { id: a.agent, host: a.host, pid: a.pid, lib: a.lib }]));
-    /** lots par agent et par tranche de 100 ms */
+    /** batches per agent and per 100 ms slice */
     const slices = new Map<string, Batch>();
     const slice = (agent: string, t: number): Batch => {
       const at = Math.floor(t / 100) * 100 + 100;
@@ -354,7 +354,7 @@ export class SessionStore {
       wait_ms, packets, unsent, reason, trigger_source, label FROM events WHERE session_id = ? ORDER BY t, id`);
     const arrays = typeof (scan as { setReturnArrays?: unknown }).setReturnArrays === "function";
     if (arrays) (scan as unknown as { setReturnArrays(on: boolean): void }).setReturnArrays(true);
-    // Événements dans l'ordre : le lot courant de chaque agent sert tant que la tranche ne change pas.
+    // Events in order: each agent's current batch is used until the slice changes.
     const current = new Map<string, Batch>();
     for (const raw of scan.iterate(id) as Iterable<unknown>) {
       const r = (arrays ? raw : Object.values(raw as object)) as Param[];
@@ -400,7 +400,7 @@ export class SessionStore {
     return this.st.delete.run(id).changes > 0;
   }
 
-  /** Conservation : supprime les sessions terminées avant `before`, et au-delà de `maxSessions`. */
+  /** Retention: deletes sessions finished before `before`, and beyond `maxSessions`. */
   prune(before: number, maxSessions: number): number {
     const ids = new Set<number>();
     for (const r of this.st.old.all(before) as { id: number }[]) ids.add(r.id);
@@ -409,13 +409,13 @@ export class SessionStore {
     return ids.size;
   }
 
-  /** Fichier SQLite autonome avec une seule session (pour une IA) : mêmes tables, index et vues, description comprise. */
+  /** Standalone SQLite file with a single session (for an AI): same tables, indexes and views, description included. */
   exportSession(id: number, target: string) {
     const s = this.get(id);
-    if (!s) throw new Error("session inconnue");
-    if (s.endedAt !== null && s.indexed) this.summary(id); // résumé présent
+    if (!s) throw new Error("unknown session");
+    if (s.endedAt !== null && s.indexed) this.summary(id); // summary present
     this.commit();
-    // Base en mémoire (tests) : copiée d'abord dans un fichier pour pouvoir l'attacher.
+    // In-memory database (tests): copied to a file first so it can be attached.
     let source = this.path;
     if (source === ":memory:") {
       source = `${target}.source`;
@@ -433,7 +433,7 @@ export class SessionStore {
         out.prepare(`INSERT INTO main.${t} (${cols}) SELECT ${cols} FROM src.${t} WHERE ${t === "sessions" ? "id" : "session_id"} = ?`).run(id);
       }
       if (s.endedAt === null) {
-        // Session en cours : résumé du moment.
+        // Session in progress: summary as of now.
         out.prepare("UPDATE sessions SET summary = ? WHERE id = ?").run(JSON.stringify(this.summary(id)), id);
       }
       out.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('exported_at', ?), ('exported_session', ?)")
@@ -452,7 +452,7 @@ export class SessionStore {
   }
 }
 
-/** Crée ou met à jour le schéma d'un fichier, et sa description. */
+/** Creates or updates a file's schema, and its description. */
 function migrate(db: DatabaseSync) {
   for (const i of DROPPED_INDEXES) db.exec(`DROP INDEX IF EXISTS ${i}`);
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
@@ -462,7 +462,7 @@ function migrate(db: DatabaseSync) {
     if (!hasColumn(db, c.table, c.column)) db.exec(`ALTER TABLE ${c.table} ADD COLUMN ${c.ddl}`);
   }
   if (hadSessions && version < 2) {
-    // Fichier d'une version précédente : ses sessions n'ont que des lots, à ranger en arrière-plan.
+    // File from a previous version: its sessions only have batches, to be stored in the background.
     db.exec("UPDATE sessions SET indexed = 0, indexed_upto = 0, derived = 0");
   }
   db.exec(VIEWS);
@@ -477,7 +477,7 @@ function migrate(db: DatabaseSync) {
 
 type Param = string | number | null;
 
-/** Lignes par instruction INSERT (21 colonnes chacune : sous la limite de 32 766 paramètres). */
+/** Rows per INSERT statement (21 columns each: below the 32,766-parameter limit). */
 const EVENTS_PER_INSERT = 64;
 
 const insertEvents = (rows: number) => `INSERT INTO events (session_id, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded,
@@ -487,11 +487,11 @@ function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
   return (db.prepare(`SELECT count(*) AS n FROM pragma_table_xinfo('${table}') WHERE name = ?`).get(column) as { n: number }).n > 0;
 }
 
-/** L'inverse de `eventRow` : l'événement du format v1 rangé dans une ligne de `events` (sans `session_id`). */
+/** The reverse of `eventRow`: the format v1 event stored in a row of `events` (without `session_id`). */
 function eventFromRow(r: Param[]): ObsEvent {
   // t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name,
   // wait_ms, packets, unsent, reason, trigger_source, label
-  // Objets construits champ par champ (des millions par session : pas de décomposition `...`).
+  // Objects built field by field (millions per session: no `...` spread).
   const e: Record<string, unknown> = { k: r[2], t: r[0] };
   switch (r[2]) {
     case "connect": e.ns = r[3]; e.sid = r[4]; if (r[19] !== null) e.label = r[19]; break;
@@ -511,7 +511,7 @@ function eventFromRow(r: Param[]): ObsEvent {
   return e as unknown as ObsEvent;
 }
 
-/** Ce que les totaux d'une session retiennent d'un événement. */
+/** What a session's totals keep from an event. */
 function aggregateRow(agent: string, e: ObsEvent) {
   const r = { t: e.t, agent, kind: e.k as string, ns: null as string | null, sid: null as string | null, ev: null as string | null, bytes: null as number | null,
     recipients: null as number | null, wait_ms: null as number | null, unsent: null as number | null, reason: null as string | null, trigger_source: null as string | null };
@@ -525,7 +525,7 @@ function aggregateRow(agent: string, e: ObsEvent) {
   return r;
 }
 
-/** Une ligne de `events` (sans `session_id`). */
+/** A row of `events` (without `session_id`). */
 function eventRow(agent: string, e: ObsEvent): Param[] {
   // t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name,
   // wait_ms, packets, unsent, reason, trigger_source, label

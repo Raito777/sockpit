@@ -1,14 +1,14 @@
-/** Petite partie enregistrée, commune aux tests du rangement et du serveur MCP. */
+/** A small recorded game, shared by the storage and MCP server tests. */
 
 import type { Batch, ObsEvent, Snapshot } from "@sockpit/protocol";
 
 export const T0 = Date.UTC(2026, 11, 1, 13, 0, 0);
-const agent = { id: "jeu:1", host: "jeu", pid: 1, lib: "socket.io" };
+const agent = { id: "game:1", host: "game", pid: 1, lib: "socket.io" };
 let seq = 0;
 export const batch = (events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq: seq++, t: events.at(-1)?.t ?? T0, mode: "detail", dropped: 0, events, ...extra });
 const snap = (t: number, sockets: Snapshot["namespaces"][string]["sockets"]): Snapshot => ({ t, namespaces: { "/": { sockets } } });
 
-/** Une petite partie : A et B déjà là au début, C arrive, A change de groupe, B part. */
+/** A small game: A and B are there at the start, C arrives, A changes group, B leaves. */
 export function scenario(): Batch[] {
   seq = 0;
   return [
@@ -27,7 +27,7 @@ export function scenario(): Batch[] {
       { k: "leave", t: T0 + 4800, ns: "/", sid: "D", group: "g9" },
       { k: "disconnect", t: T0 + 5000, ns: "/", sid: "B", reason: "transport close", unsent: 4 },
       { k: "bcast", t: T0 + 6000, ns: "/", from: "server", groups: [], except: ["g3"], ev: "news", bytes: 30, n: 1 },
-      { k: "trigger", t: T0 + 6500, source: "game", reason: "score incohérent" },
+      { k: "trigger", t: T0 + 6500, source: "game", reason: "inconsistent score" },
     ], {
       counters: {
         from: T0, to: T0 + 1000, players: 3, groups: 3,

@@ -6,7 +6,7 @@ prof/
 /data/
 packages/collector/data/
 
-# Notes de travail locales, hors du dépôt public
+# Local working notes, outside the public repository
 docs/
 CLAUDE.md
 *.bundle

@@ -1,25 +1,25 @@
 /**
- * Textes affichés pour un événement. Tout est du texte brut : les noms d'événements et de
- * groupes viennent des clients du jeu, la page ne les interprète jamais comme du HTML.
+ * Texts shown for an event. Everything is plain text: event and group names
+ * come from the game's clients, the page never interprets them as HTML.
  */
 
 import type { ObsEvent } from "@sockpit/protocol";
 
 export const KIND_LABELS: Record<ObsEvent["k"], string> = {
-  connect: "connexion",
-  disconnect: "départ",
-  join: "entrée",
-  leave: "sortie",
-  in: "reçu",
-  out: "envoyé",
-  bcast: "diffusé",
-  wire: "réseau",
-  trigger: "déclenché",
+  connect: "connect",
+  disconnect: "disconnect",
+  join: "join",
+  leave: "leave",
+  in: "received",
+  out: "sent",
+  bcast: "broadcast",
+  wire: "network",
+  trigger: "trigger",
 };
 
 export const KINDS = Object.keys(KIND_LABELS) as ObsEvent["k"][];
 
-/** Id de client raccourci pour la lecture (les 6 premiers caractères). */
+/** Client id shortened for reading (the first 6 characters). */
 export function short(sid: string): string {
   return sid.length > 8 ? `${sid.slice(0, 6)}…` : sid;
 }
@@ -30,47 +30,47 @@ export function clock(t: number): string {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
-/** Nom de l'événement, ou rien pour les types qui n'en ont pas. */
+/** Event name, or nothing for kinds that have none. */
 export function eventName(e: ObsEvent): string {
   return "ev" in e && e.ev !== undefined ? e.ev : "";
 }
 
-/** Provenance → destination, en une ligne. */
+/** Source → destination, on one line. */
 export function route(e: ObsEvent): string {
   switch (e.k) {
     case "in":
-      return `${short(e.sid)} → serveur`;
+      return `${short(e.sid)} → server`;
     case "out":
-      return `serveur → ${short(e.sid)}`;
+      return `server → ${short(e.sid)}`;
     case "bcast": {
-      const from = e.from === "server" ? "serveur" : short(e.from);
-      const to = e.groups.length ? e.groups.map(short).join(", ") : "tous";
+      const from = e.from === "server" ? "server" : short(e.from);
+      const to = e.groups.length ? e.groups.map(short).join(", ") : "all";
       return `${from} → ${to} (${e.n})`;
     }
     case "join":
-      return `${short(e.sid)} entre dans ${short(e.group)}`;
+      return `${short(e.sid)} joins ${short(e.group)}`;
     case "leave":
-      return `${short(e.sid)} sort de ${short(e.group)}`;
+      return `${short(e.sid)} leaves ${short(e.group)}`;
     case "connect":
       return e.label ? `${short(e.sid)} (${e.label})` : short(e.sid);
     case "disconnect":
-      return `${short(e.sid)} : ${e.reason}${e.unsent ? `, ${e.unsent} paquets jamais écrits` : ""}`;
+      return `${short(e.sid)}: ${e.reason}${e.unsent ? `, ${e.unsent} packets never written` : ""}`;
     case "wire":
-      return `${short(e.sid)} : ${e.packets} paquets écrits après ${e.waitMs} ms`;
+      return `${short(e.sid)}: ${e.packets} packets written after ${e.waitMs} ms`;
     case "trigger":
-      return `${e.source} : ${e.reason}`;
+      return `${e.source}: ${e.reason}`;
   }
 }
 
 export function sizeText(e: ObsEvent): string {
-  return "bytes" in e ? `${e.bytes} o` : "";
+  return "bytes" in e ? `${e.bytes} B` : "";
 }
 
-/** Taille lisible : « 820 Ko », « 4,2 Mo », « 48 Mo », « 1,3 Go » (au moins 1 Ko si non nulle). */
+/** Readable size: "820 KB", "4.2 MB", "48 MB", "1.3 GB" (at least 1 KB if non-zero). */
 export function formatBytes(n: number): string {
-  const f = (v: number) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: v < 10 ? 1 : 0 }).format(v);
-  if (n <= 0) return "0 Ko";
-  if (n < 1024 * 1024) return `${f(Math.max(1, n / 1024))} Ko`;
-  if (n < 1024 ** 3) return `${f(n / 1024 ** 2)} Mo`;
-  return `${f(n / 1024 ** 3)} Go`;
+  const f = (v: number) => new Intl.NumberFormat("en-US", { maximumFractionDigits: v < 10 ? 1 : 0 }).format(v);
+  if (n <= 0) return "0 KB";
+  if (n < 1024 * 1024) return `${f(Math.max(1, n / 1024))} KB`;
+  if (n < 1024 ** 3) return `${f(n / 1024 ** 2)} MB`;
+  return `${f(n / 1024 ** 3)} GB`;
 }

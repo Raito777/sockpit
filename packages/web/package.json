@@ -2,7 +2,7 @@
   "name": "@sockpit/web",
   "version": "0.0.1",
   "private": true,
-  "description": "Sockpit — page web : frise, console des messages, carte. Alimentée par de fausses données à l'étape 4. Compilée par Vite : aucune dépendance à l'exécution côté serveur (tout est dans dist/).",
+  "description": "Sockpit web UI: timeline, message console, network map. Built by Vite: no server-side runtime dependency (everything is in dist/).",
   "license": "MIT",
   "type": "module",
   "scripts": {

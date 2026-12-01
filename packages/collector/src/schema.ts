@@ -1,20 +1,20 @@
 /**
- * Schéma du fichier SQLite des sessions (version 2).
+ * Schema of the sessions SQLite file (version 2).
  *
- * Le fichier doit pouvoir être donné tel quel à une personne ou à une IA : il se décrit lui-même
- * (`sockpit_readme`, `sockpit_columns`, `meta`), et ses événements sont rangés une ligne par
- * événement, avec des index (`events`). Les lots du module ne sont pas gardés tels quels : la relecture
- * dans la page les reconstitue (`SessionStore.replay`). `batches` ne garde qu'une ligne par lot reçu.
+ * The file must be shareable as is with a person or an AI: it describes itself
+ * (`sockpit_readme`, `sockpit_columns`, `meta`), and its events are stored one row per
+ * event, with indexes (`events`). Module batches are not kept as is: replay
+ * in the page rebuilds them (`SessionStore.replay`). `batches` only keeps one row per received batch.
  */
 
 import { BcastSchema, DisconnectSchema, FORMAT_VERSION, InSchema, OutSchema, TriggerSchema, WireSchema } from "@sockpit/protocol";
 
 export const SCHEMA_VERSION = 2;
 
-/** Heure ISO (UTC) d'une colonne en millisecondes. */
+/** ISO time (UTC) of a column in milliseconds. */
 const iso = (col: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${col} / 1000.0, 'unixepoch')`;
 
-/** Tables et index ; `IF NOT EXISTS` partout : appliqué à chaque ouverture. */
+/** Tables and indexes; `IF NOT EXISTS` everywhere: applied on every open. */
 export const DDL = `
 CREATE TABLE IF NOT EXISTS sessions (
   id INTEGER PRIMARY KEY,
@@ -163,10 +163,10 @@ CREATE TABLE IF NOT EXISTS sockpit_columns (
 );
 `;
 
-/** Index des versions de travail de l'étape 8, remplacés (coûteux à l'écriture). */
+/** Indexes from the step 8 work-in-progress versions, replaced (costly to write). */
 export const DROPPED_INDEXES = ["events_by_type", "events_membership"];
 
-/** Colonnes ajoutées à `sessions` et `batches` en version 2 (ajoutées si absentes). */
+/** Columns added to `sessions` and `batches` in version 2 (added if missing). */
 export const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "sessions", column: "origin", ddl: "origin TEXT NOT NULL DEFAULT 'user'" },
   { table: "sessions", column: "summary", ddl: "summary TEXT" },
@@ -179,7 +179,7 @@ export const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "batches", column: "dropped", ddl: "dropped INTEGER" },
 ];
 
-/** Vues : recréées à chaque ouverture (elles ne gardent rien). */
+/** Views: recreated on every open (they hold nothing). */
 export const VIEWS = `
 DROP VIEW IF EXISTS session_overview;
 CREATE VIEW session_overview AS
@@ -221,181 +221,181 @@ WHERE e.kind = 'bcast' AND json_array_length(e.targets) = 0 AND NOT EXISTS (
       AND m2.sid = c.sid AND m2.group_name = x.value AND m2.from_t <= e.t AND (m2.to_t IS NULL OR m2.to_t > e.t)));
 `;
 
-/** Texte lu par qui ouvre le fichier (personne ou IA). Markdown. */
-export const README = `# Fichier d'enregistrements Sockpit
+/** Text read by whoever opens the file (person or AI). Markdown. */
+export const README = `# Sockpit recordings file
 
-Sockpit enregistre le trafic WebSocket / Socket.IO d'un serveur (un jeu, en général) : qui envoie quel
-message, à qui, quand, de quelle taille. **Jamais le contenu des messages.** Identifiants de joueurs
-anonymes ; noms des groupes (rooms) remplacés par une empreinte, sauf si le jeu a demandé les noms en clair.
+Sockpit records the WebSocket / Socket.IO traffic of a server (usually a game): who sends which
+message, to whom, when, and how big. **Never the message content.** Player identifiers are
+anonymous; group (room) names are replaced by a fingerprint, unless the game asked for clear names.
 
-## Par où commencer
+## Where to start
 
-1. \`SELECT * FROM last_session;\` — la dernière session enregistrée (la plus récente). C'est presque
-   toujours celle qu'on veut analyser.
-2. \`SELECT summary FROM sessions WHERE id = (SELECT id FROM last_session);\` — un résumé précalculé
-   (JSON) : durée, joueurs, groupes, types les plus lourds, plus gros émetteurs et destinataires,
-   déclenchements, joueurs sortis de tous leurs groupes, anomalies, et \`notes\` en clair (à lire d'abord).
-3. \`SELECT * FROM session_overview ORDER BY id DESC;\` — toutes les sessions, une ligne chacune.
-4. \`SELECT table_name, column_name, description FROM sockpit_columns;\` — le sens de chaque colonne.
+1. \`SELECT * FROM last_session;\` — the last recorded session (the most recent). It is almost
+   always the one you want to analyze.
+2. \`SELECT summary FROM sessions WHERE id = (SELECT id FROM last_session);\` — a precomputed summary
+   (JSON): duration, players, groups, heaviest types, top senders and recipients,
+   triggers, players who left all their groups, anomalies, and plain-text \`notes\` (read these first).
+3. \`SELECT * FROM session_overview ORDER BY id DESC;\` — all sessions, one row each.
+4. \`SELECT table_name, column_name, description FROM sockpit_columns;\` — the meaning of each column.
 
-## Notions
+## Concepts
 
-- **Session** : un moment enregistré. \`kind\` dit comment : \`freeze\` (on a figé les dernières minutes),
-  \`manual\` (enregistrement lancé puis arrêté), \`trigger\` (automatique : erreur du jeu, appel du jeu,
-  anomalie réseau, bouton ; \`reason\` en donne la raison, 30 s avant et 30 s après). \`origin\` dit qui l'a
-  lancée : \`user\` (page ou API), \`trigger\` (le module dans le jeu), \`mcp\` (une IA).
-- **Agent** : le module Sockpit dans un processus serveur (\`agent\` = \`machine:pid\`).
-- **Espace** (\`ns\`) : namespace Socket.IO. **Client** (\`sid\`) : une connexion (un joueur).
-  \`label\` : nom lisible, seulement si le jeu l'a activé.
-- **Groupe** (\`group_name\`, \`targets\`) : room Socket.IO (ou équivalent).
-- **Sortes d'événements** (\`events.kind\`) : \`connect\`, \`disconnect\`, \`join\` / \`leave\` (entrée et sortie
-  d'un groupe), \`in\` (client → serveur), \`out\` (serveur → un client), \`bcast\` (serveur → des groupes ou
-  tout l'espace ; \`recipients\` = nombre de destinataires réels), \`wire\` (écriture sur le réseau retardée :
-  client lent ou réseau saturé), \`trigger\` (déclenchement d'un enregistrement).
-- **Cause → effet** : un message entrant (\`in\`) a un numéro \`msg_id\` ; les envois et changements de
-  groupe faits pendant son traitement portent \`cause = msg_id\` (même \`agent\`).
-- Heures : \`t\` en millisecondes depuis 1970 (UTC) ; \`time\`, \`started\`, \`ended\` en texte ISO UTC.
-  Heure locale du lecteur : \`datetime(t / 1000, 'unixepoch', 'localtime')\`.
+- **Session**: a recorded moment. \`kind\` says how: \`freeze\` (the last minutes were frozen),
+  \`manual\` (recording started then stopped), \`trigger\` (automatic: game error, call from the game,
+  network anomaly, button; \`reason\` gives the reason, 30 s before and 30 s after). \`origin\` says who
+  started it: \`user\` (page or API), \`trigger\` (the module in the game), \`mcp\` (an AI).
+- **Agent**: the Sockpit module in a server process (\`agent\` = \`host:pid\`).
+- **Space** (\`ns\`): Socket.IO namespace. **Client** (\`sid\`): one connection (one player).
+  \`label\`: readable name, only if the game enabled it.
+- **Group** (\`group_name\`, \`targets\`): Socket.IO room (or equivalent).
+- **Event kinds** (\`events.kind\`): \`connect\`, \`disconnect\`, \`join\` / \`leave\` (joining and leaving
+  a group), \`in\` (client → server), \`out\` (server → one client), \`bcast\` (server → groups or
+  the whole space; \`recipients\` = number of actual recipients), \`wire\` (delayed network write:
+  slow client or saturated network), \`trigger\` (a recording trigger).
+- **Cause → effect**: an incoming message (\`in\`) has a number \`msg_id\`; the sends and group
+  changes made while handling it carry \`cause = msg_id\` (same \`agent\`).
+- Times: \`t\` in milliseconds since 1970 (UTC); \`time\`, \`started\`, \`ended\` as ISO UTC text.
+  Reader's local time: \`datetime(t / 1000, 'unixepoch', 'localtime')\`.
 
-## Ce qui n'est pas exact
+## What is not exact
 
-- \`deliveries\` (qui a reçu quoi) est **reconstitué** à partir des appartenances aux groupes
-  (\`memberships\`). Une appartenance dont le début ou la fin n'a pas été vu porte \`from_exact = 0\` ou
-  \`to_exact = 0\` : elle est déduite d'un instantané ou du début de la session.
-- \`bytes\` est une estimation de la taille JSON, pas la taille exacte sur le réseau.
-- « Reçu » veut dire « écrit sur le réseau par le serveur ». Le serveur ne sait pas si le client a lu le
-  message. Une écriture retardée puis faite donne un événement \`wire\` ; une écriture **bloquée jusqu'au
-  départ du client** n'en donne pas : elle apparaît seulement à la déconnexion (\`disconnect.unsent\`,
-  \`clients.unsent\` : paquets restés dans la file d'envoi, ce sont les derniers envois à ce client).
-- \`bcast.sender\` est déduit : une diffusion qui exclut un seul client est attribuée à ce client
-  (\`socket.to(room)\` exclut l'émetteur). Si cette diffusion n'a pas de \`cause\` (elle ne répond pas à
-  un message de ce client), c'est plutôt une exclusion explicite (\`except\`) faite par le serveur.
-- Des sessions peuvent se recouvrir (un déclenchement pendant un enregistrement, par exemple) : leurs
-  événements sont alors en double, chacun dans sa session. \`summary.overlapping_sessions\` les cite.
-- Noms des groupes anonymisés : la « room 3 » d'un message d'erreur ne peut pas être retrouvée.
-- En veille (\`batches.mode = 'watch'\`), le module n'envoie que des compteurs (\`counters\`) : pas de détail
-  par message pour ces périodes. \`batches.dropped\` > 0 : événements perdus par le module.
-- \`agent_windows.shed\` : fonctions coupées par le plafond de coût du module (\`wire\` = écriture sur le
-  réseau non suivie, \`cause\` = lien cause → effet absent) pendant cette fenêtre.
+- \`deliveries\` (who received what) is **rebuilt** from group memberships
+  (\`memberships\`). A membership whose start or end was not seen has \`from_exact = 0\` or
+  \`to_exact = 0\`: it is inferred from a snapshot or from the start of the session.
+- \`bytes\` is an estimate of the JSON size, not the exact size on the network.
+- "Received" means "written to the network by the server". The server doesn't know whether the client read the
+  message. A delayed write that eventually happens yields a \`wire\` event; a write **blocked until the
+  client leaves** does not: it only shows up on disconnect (\`disconnect.unsent\`,
+  \`clients.unsent\`: packets left in the send queue, i.e. the last sends to that client).
+- \`bcast.sender\` is inferred: a broadcast that excludes a single client is attributed to that client
+  (\`socket.to(room)\` excludes the sender). If that broadcast has no \`cause\` (it doesn't reply to
+  a message from that client), it is more likely an explicit exclusion (\`except\`) made by the server.
+- Sessions may overlap (a trigger during a recording, for example): their
+  events are then duplicated, each in its own session. \`summary.overlapping_sessions\` lists them.
+- Anonymized group names: the "room 3" of an error message cannot be traced back.
+- While idle (\`batches.mode = 'watch'\`), the module only sends counters (\`counters\`): no per-message
+  detail for those periods. \`batches.dropped\` > 0: events lost by the module.
+- \`agent_windows.shed\`: features cut by the module's cost ceiling (\`wire\` = network writes
+  not tracked, \`cause\` = cause → effect link missing) during that window.
 
-## Exemples de requêtes
+## Example queries
 
 \`\`\`sql
--- Événements de la dernière session, dans l'ordre
+-- Events of the last session, in order
 SELECT time, kind, sid, ev, bytes, targets, recipients FROM last_session_events ORDER BY t LIMIT 200;
 
--- Tout ce qu'un joueur a envoyé et reçu dans la dernière session
+-- Everything a player sent and received in the last session
 SELECT time, kind, ev, bytes FROM events WHERE session_id = (SELECT id FROM last_session) AND sid = 'ID' ORDER BY t;
 SELECT time, ev, via FROM deliveries WHERE session_id = (SELECT id FROM last_session) AND recipient = 'ID' ORDER BY t;
 
--- Les groupes d'un joueur, avec les heures d'entrée et de sortie
+-- A player's groups, with join and leave times
 SELECT group_name, from_t, from_exact, to_t, to_exact FROM memberships
 WHERE session_id = (SELECT id FROM last_session) AND sid = 'ID' ORDER BY from_t;
 
--- Ce qu'un message entrant a provoqué (cause → effet)
+-- What an incoming message caused (cause → effect)
 SELECT e.time, e.kind, e.ev, e.sid, e.targets FROM events e JOIN events c
   ON c.session_id = e.session_id AND c.agent = e.agent AND c.msg_id = e.cause
 WHERE c.id = 123;
 
--- Bande passante par type (octets livrés : une diffusion compte autant de fois que de destinataires)
+-- Bandwidth by type (delivered bytes: a broadcast counts once per recipient)
 SELECT dir, ev, sum(n) AS messages, sum(bytes) AS bytes, sum(deliveries) AS deliveries FROM counters
 WHERE session_id = (SELECT id FROM last_session) GROUP BY dir, ev ORDER BY bytes DESC;
 
--- Déclenchements et anomalies
+-- Triggers and anomalies
 SELECT time, trigger_source, reason FROM events WHERE session_id = (SELECT id FROM last_session) AND kind = 'trigger';
 SELECT time, sid, wait_ms, packets FROM events WHERE session_id = (SELECT id FROM last_session) AND kind = 'wire' ORDER BY wait_ms DESC;
 \`\`\`
 
 ## Tables
 
-\`sessions\`, \`events\` (une ligne par événement), \`deliveries\` (vue : destinataires reconstitués),
-\`memberships\` (qui était dans quel groupe, quand), \`clients\` (un joueur par ligne : connexion,
-déconnexion, nom), \`counters\` (messages et octets par type et par seconde, aussi en veille),
-\`agent_windows\` (par seconde : joueurs, groupes, coût du module, écritures retardées), \`snapshots\`
-(états complets : joueurs et groupes), \`session_agents\`, \`batches\` (une ligne par lot reçu du module :
-veille ou détail, événements perdus), \`meta\`, \`sockpit_columns\`.
-Vues : \`session_overview\`, \`last_session\`, \`last_session_events\`, \`deliveries\`.
+\`sessions\`, \`events\` (one row per event), \`deliveries\` (view: rebuilt recipients),
+\`memberships\` (who was in which group, when), \`clients\` (one player per row: connection,
+disconnection, name), \`counters\` (messages and bytes per type and per second, idle included),
+\`agent_windows\` (per second: players, groups, module cost, delayed writes), \`snapshots\`
+(full states: players and groups), \`session_agents\`, \`batches\` (one row per batch received from the module:
+idle or detail, lost events), \`meta\`, \`sockpit_columns\`.
+Views: \`session_overview\`, \`last_session\`, \`last_session_events\`, \`deliveries\`.
 `;
 
 const d = (schema: { properties: object }, key: string) =>
   (schema.properties as Record<string, { description?: string }>)[key]?.description ?? "";
 
-/** Description des colonnes ; reprend les descriptions du format v1 quand la colonne en vient. */
+/** Column descriptions; reuses format v1 descriptions when the column comes from it. */
 export const COLUMNS: [table: string, column: string, description: string, unit?: string][] = [
-  ["sessions", "id", "numéro de la session"],
-  ["sessions", "name", "nom donné à la session (peut être vide)"],
-  ["sessions", "kind", "freeze : dernières minutes figées ; manual : enregistrée jusqu'à l'arrêt ; trigger : automatique autour d'un déclenchement"],
-  ["sessions", "origin", "qui l'a lancée : user (page ou API), trigger (module dans le jeu), mcp (une IA)"],
-  ["sessions", "reason", "pour un déclenchement : `source: raison` (error, rejection, game, anomaly, collector)"],
-  ["sessions", "started_at", "début couvert", "ms depuis 1970 (UTC)"],
-  ["sessions", "ended_at", "fin ; NULL tant que l'enregistrement continue", "ms depuis 1970 (UTC)"],
-  ["sessions", "started", "début, en texte ISO (UTC)"],
-  ["sessions", "ended", "fin, en texte ISO (UTC)"],
-  ["sessions", "until", "fin prévue (arrêt automatique)", "ms depuis 1970 (UTC)"],
-  ["sessions", "batches", "nombre de lots reçus du module"],
-  ["sessions", "events", "nombre d'événements"],
-  ["sessions", "summary", "résumé précalculé à la fin de la session (JSON)"],
-  ["sessions", "indexed", "1 quand les événements sont rangés dans `events` (0 : ancienne session en cours de conversion)"],
-  ["events", "id", "numéro de l'événement dans ce fichier"],
+  ["sessions", "id", "session number"],
+  ["sessions", "name", "name given to the session (may be empty)"],
+  ["sessions", "kind", "freeze: last minutes frozen; manual: recorded until stopped; trigger: automatic around a trigger"],
+  ["sessions", "origin", "who started it: user (page or API), trigger (module in the game), mcp (an AI)"],
+  ["sessions", "reason", "for a trigger: `source: reason` (error, rejection, game, anomaly, collector)"],
+  ["sessions", "started_at", "start covered", "ms since 1970 (UTC)"],
+  ["sessions", "ended_at", "end; NULL while the recording continues", "ms since 1970 (UTC)"],
+  ["sessions", "started", "start, as ISO text (UTC)"],
+  ["sessions", "ended", "end, as ISO text (UTC)"],
+  ["sessions", "until", "planned end (automatic stop)", "ms since 1970 (UTC)"],
+  ["sessions", "batches", "number of batches received from the module"],
+  ["sessions", "events", "number of events"],
+  ["sessions", "summary", "summary precomputed at the end of the session (JSON)"],
+  ["sessions", "indexed", "1 when the events are stored in `events` (0: old session being converted)"],
+  ["events", "id", "event number in this file"],
   ["events", "session_id", "session (sessions.id)"],
-  ["events", "t", "heure de l'événement", "ms depuis 1970 (UTC)"],
-  ["events", "time", "heure de l'événement, texte ISO (UTC)"],
-  ["events", "agent", "module qui l'a vu (machine:pid)"],
+  ["events", "t", "event time", "ms since 1970 (UTC)"],
+  ["events", "time", "event time, ISO text (UTC)"],
+  ["events", "agent", "module that saw it (host:pid)"],
   ["events", "kind", "connect, disconnect, join, leave, in, out, bcast, wire, trigger"],
-  ["events", "ns", "espace (namespace Socket.IO)"],
-  ["events", "sid", "client concerné (émetteur d'un `in`, destinataire d'un `out`, client d'un connect/disconnect/join/leave/wire)"],
-  ["events", "ev", "nom de l'événement (message)"],
-  ["events", "bytes", d(InSchema, "bytes"), "octets"],
+  ["events", "ns", "space (Socket.IO namespace)"],
+  ["events", "sid", "client concerned (sender of an `in`, recipient of an `out`, client of a connect/disconnect/join/leave/wire)"],
+  ["events", "ev", "event (message) name"],
+  ["events", "bytes", d(InSchema, "bytes"), "bytes"],
   ["events", "msg_id", d(InSchema, "id")],
   ["events", "cause", d(OutSchema, "cause")],
-  ["events", "sender", `diffusion : ${d(BcastSchema, "from")} — déduit d'une exclusion d'un seul client ; sans \`cause\`, c'est plutôt une exclusion explicite (except)`],
-  ["events", "targets", `diffusion, JSON : ${d(BcastSchema, "groups")}`],
-  ["events", "excluded", `diffusion, JSON : ${d(BcastSchema, "except")}`],
-  ["events", "recipients", `diffusion : ${d(BcastSchema, "n")}`],
-  ["events", "group_name", "join / leave : groupe"],
-  ["events", "wait_ms", `wire : ${d(WireSchema, "waitMs")}`, "ms"],
-  ["events", "packets", `wire : ${d(WireSchema, "packets")}`],
-  ["events", "unsent", `disconnect : ${d(DisconnectSchema, "unsent")}`],
-  ["events", "reason", `disconnect : ${d(DisconnectSchema, "reason")} ; trigger : ${d(TriggerSchema, "reason")}`],
-  ["events", "trigger_source", "trigger : error (exception non captée), rejection (promesse rejetée non gérée), game (appel du jeu), anomaly (anomalie réseau), collector (bouton, API, IA)"],
-  ["events", "label", "connect : nom lisible du joueur (si activé par le jeu)"],
-  ["deliveries", "recipient", "client qui a reçu l'envoi (reconstitué pour une diffusion)"],
-  ["deliveries", "via", "direct (out), group (membre d'un groupe visé), all (diffusion à tout l'espace)"],
-  ["memberships", "group_name", "groupe"],
-  ["memberships", "from_t", "entrée dans le groupe", "ms depuis 1970 (UTC)"],
-  ["memberships", "from_exact", "1 : entrée vue (join) ; 0 : au plus tard à cette heure (instantané, début de session)"],
-  ["memberships", "to_t", "sortie ; NULL : encore dedans à la fin de la session", "ms depuis 1970 (UTC)"],
-  ["memberships", "to_exact", "1 : sortie vue (leave, disconnect) ; 0 : au plus tard à cette heure (instantané)"],
-  ["clients", "connected_at", "connexion ; NULL si avant le début de la session", "ms depuis 1970 (UTC)"],
-  ["clients", "disconnected_at", "déconnexion ; NULL si encore connecté à la fin", "ms depuis 1970 (UTC)"],
-  ["clients", "disconnect_reason", "raison donnée par Socket.IO (transport close, ping timeout…)"],
+  ["events", "sender", `broadcast: ${d(BcastSchema, "from")} — inferred from the exclusion of a single client; without \`cause\`, more likely an explicit exclusion (except)`],
+  ["events", "targets", `broadcast, JSON: ${d(BcastSchema, "groups")}`],
+  ["events", "excluded", `broadcast, JSON: ${d(BcastSchema, "except")}`],
+  ["events", "recipients", `broadcast: ${d(BcastSchema, "n")}`],
+  ["events", "group_name", "join / leave: group"],
+  ["events", "wait_ms", `wire: ${d(WireSchema, "waitMs")}`, "ms"],
+  ["events", "packets", `wire: ${d(WireSchema, "packets")}`],
+  ["events", "unsent", `disconnect: ${d(DisconnectSchema, "unsent")}`],
+  ["events", "reason", `disconnect: ${d(DisconnectSchema, "reason")}; trigger: ${d(TriggerSchema, "reason")}`],
+  ["events", "trigger_source", "trigger: error (uncaught exception), rejection (unhandled promise rejection), game (call from the game), anomaly (network anomaly), collector (button, API, AI)"],
+  ["events", "label", "connect: readable player name (if enabled by the game)"],
+  ["deliveries", "recipient", "client that received the send (rebuilt for a broadcast)"],
+  ["deliveries", "via", "direct (out), group (member of a target group), all (broadcast to the whole space)"],
+  ["memberships", "group_name", "group"],
+  ["memberships", "from_t", "joined the group", "ms since 1970 (UTC)"],
+  ["memberships", "from_exact", "1: join seen (join); 0: at this time at the latest (snapshot, start of session)"],
+  ["memberships", "to_t", "left; NULL: still in it at the end of the session", "ms since 1970 (UTC)"],
+  ["memberships", "to_exact", "1: leave seen (leave, disconnect); 0: at this time at the latest (snapshot)"],
+  ["clients", "connected_at", "connection; NULL if before the start of the session", "ms since 1970 (UTC)"],
+  ["clients", "disconnected_at", "disconnection; NULL if still connected at the end", "ms since 1970 (UTC)"],
+  ["clients", "disconnect_reason", "reason given by Socket.IO (transport close, ping timeout…)"],
   ["clients", "unsent", d(DisconnectSchema, "unsent")],
-  ["clients", "messages_in", "messages envoyés par ce client au serveur"],
-  ["clients", "bytes_in", "octets envoyés par ce client", "octets"],
-  ["counters", "dir", "in (client → serveur), out (serveur → un client), bcast (diffusion)"],
-  ["counters", "ev", "nom du message ; (autre) au-delà de 200 types ; (sans nom)"],
-  ["counters", "n", "messages dans la fenêtre"],
-  ["counters", "bytes", "octets (une fois par message)", "octets"],
-  ["counters", "deliveries", "livraisons : 1 par envoi direct, n destinataires par diffusion"],
-  ["agent_windows", "mode", "watch : veille (compteurs seulement) ; detail : chaque événement"],
-  ["agent_windows", "cpu", "coût du module estimé par lui-même", "% d'un cœur"],
-  ["agent_windows", "shed", "fonctions coupées par le plafond de coût (JSON) : wire, cause"],
-  ["agent_windows", "wire_delayed", "écritures sur le réseau retardées dans la fenêtre"],
-  ["agent_windows", "wire_unsent", "paquets jamais écrits (clients partis)"],
-  ["batches", "mode", "watch (veille) ou detail"],
-  ["batches", "dropped", "événements perdus par le module depuis le lot précédent"],
-  ["batches", "at", "réception du lot par le collecteur", "ms depuis 1970 (UTC)"],
-  ["batches", "seq", "numéro du lot chez cet agent (un trou = lots perdus en route)"],
-  ["batches", "events", "événements dans le lot"],
-  ["snapshots", "body", "état complet (JSON) : { t, namespaces: { <espace>: { sockets: [{ sid, label?, groups }] } } }"],
+  ["clients", "messages_in", "messages sent by this client to the server"],
+  ["clients", "bytes_in", "bytes sent by this client", "bytes"],
+  ["counters", "dir", "in (client → server), out (server → one client), bcast (broadcast)"],
+  ["counters", "ev", "message name; (other) beyond 200 types; (unnamed)"],
+  ["counters", "n", "messages in the window"],
+  ["counters", "bytes", "bytes (once per message)", "bytes"],
+  ["counters", "deliveries", "deliveries: 1 per direct send, n recipients per broadcast"],
+  ["agent_windows", "mode", "watch: idle (counters only); detail: every event"],
+  ["agent_windows", "cpu", "module cost estimated by itself", "% of one core"],
+  ["agent_windows", "shed", "features cut by the cost ceiling (JSON): wire, cause"],
+  ["agent_windows", "wire_delayed", "delayed network writes in the window"],
+  ["agent_windows", "wire_unsent", "packets never written (departed clients)"],
+  ["batches", "mode", "watch (idle) or detail"],
+  ["batches", "dropped", "events lost by the module since the previous batch"],
+  ["batches", "at", "batch received by the collector", "ms since 1970 (UTC)"],
+  ["batches", "seq", "batch number at this agent (a gap = batches lost on the way)"],
+  ["batches", "events", "events in the batch"],
+  ["snapshots", "body", "full state (JSON): { t, namespaces: { <space>: { sockets: [{ sid, label?, groups }] } } }"],
 ];
 
-/** Valeurs de `meta`. */
+/** `meta` values. */
 export const META = (): Record<string, string> => ({
   schema_version: String(SCHEMA_VERSION),
   format_version: String(FORMAT_VERSION),
   producer: "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic",
   collector_time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   collector_utc_offset_minutes: String(-new Date().getTimezoneOffset()),
-  content: "jamais le contenu des messages : nom, provenance, destination, taille estimée",
+  content: "never the message content: name, source, destination, estimated size",
 });

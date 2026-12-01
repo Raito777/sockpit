@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Écran de connexion : collecteur protégé par un mot de passe (SOCKPIT_PASSWORD). */
+/** Login screen: collector protected by a password (SOCKPIT_PASSWORD). */
 import { ref } from "vue";
 
 const props = defineProps<{ login: (password: string) => Promise<string | null> }>();
@@ -28,14 +28,14 @@ async function submit() {
   <div class="login">
     <form @submit.prevent="submit">
       <h1>Sockpit</h1>
-      <p>Ce collecteur est protégé par un mot de passe.</p>
-      <!-- pour les gestionnaires de mots de passe : un seul compte, sans nom d'utilisateur -->
+      <p>This collector is protected by a password.</p>
+      <!-- for password managers: a single account, no username -->
       <input type="text" name="username" autocomplete="username" value="sockpit" hidden readonly />
       <label>
-        Mot de passe
+        Password
         <input v-model="password" type="password" autocomplete="current-password" autofocus required />
       </label>
-      <button type="submit" :disabled="busy">{{ busy ? "Connexion…" : "Se connecter" }}</button>
+      <button type="submit" :disabled="busy">{{ busy ? "Logging in…" : "Log in" }}</button>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>
   </div>

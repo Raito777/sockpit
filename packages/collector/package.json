@@ -2,7 +2,7 @@
   "name": "@sockpit/collector",
   "version": "0.0.1",
   "private": true,
-  "description": "Sockpit — collecteur : reçoit les lots du module, garde les dernières minutes (boîte noire), les envoie à la page par WebSocket et sert la page.",
+  "description": "Sockpit collector: receives batches from the agent, keeps the last minutes (black box), records sessions in SQLite, streams to the web UI over WebSocket and serves it, with an MCP server for AI agents.",
   "license": "MIT",
   "type": "module",
   "engines": {

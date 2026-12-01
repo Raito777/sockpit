@@ -2,7 +2,7 @@
   "name": "@sockpit/protocol",
   "version": "0.0.1",
   "private": true,
-  "description": "Sockpit — format d'événement v1 (contrat entre module, collecteur et page), décrit avec TypeBox : types TypeScript et schéma JSON.",
+  "description": "Sockpit — event format v1 (contract between agent, collector and page), described with TypeBox: TypeScript types and JSON schema.",
   "license": "MIT",
   "type": "module",
   "scripts": {

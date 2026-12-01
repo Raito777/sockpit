@@ -1,4 +1,4 @@
-/** Rangement des sessions : événements indexés, appartenances, joueurs, résumé, conversion, export. */
+/** Session storage: indexed events, memberships, players, summary, conversion, export. */
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,13 +11,13 @@ import { T0, batch, scenario } from "./fixtures.js";
 
 function filled() {
   const store = new SessionStore(":memory:");
-  const s = store.create("essai", "manual", T0, null);
+  const s = store.create("test", "manual", T0, null);
   for (const b of scenario()) store.append(s.id, b, b.t);
   store.finish(s.id, T0 + 7000);
   return { store, id: s.id };
 }
 
-test("une ligne par événement, avec ses champs", () => {
+test("one row per event, with its fields", () => {
   const { store, id } = filled();
   try {
     const rows = store.db.prepare("SELECT kind, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name, wait_ms, unsent, reason, trigger_source, label, time FROM events WHERE session_id = ? ORDER BY id").all(id) as Record<string, unknown>[];
@@ -31,7 +31,7 @@ test("une ligne par événement, avec ses champs", () => {
     assert.equal(rows.find((r) => r.ev === "move")!.msg_id, 7);
     assert.equal(rows.find((r) => r.kind === "trigger")!.trigger_source, "game");
     assert.equal(rows.find((r) => r.kind === "disconnect")!.unsent, 4);
-    // Cause → effet par la jointure documentée.
+    // Cause → effect through the documented join.
     const effects = store.db.prepare(`SELECT e.kind, e.ev FROM events e JOIN events c ON c.session_id = e.session_id AND c.agent = e.agent AND c.msg_id = e.cause
       WHERE c.session_id = ? AND c.msg_id = 8 ORDER BY e.id`).all(id) as { kind: string; ev: string | null }[];
     assert.deepEqual(effects.map((e) => e.kind), ["leave", "join", "out"]);
@@ -44,33 +44,33 @@ test("une ligne par événement, avec ses champs", () => {
   }
 });
 
-test("relecture : lots reconstitués à partir des événements rangés, sans perte", () => {
+test("replay: batches rebuilt from the stored events, without loss", () => {
   const { store, id } = filled();
   try {
     const original = scenario();
     const replayed = store.replay(id);
-    assert.deepEqual(replayed.flatMap((b) => b.events), original.flatMap((b) => b.events), "mêmes événements, dans l'ordre");
+    assert.deepEqual(replayed.flatMap((b) => b.events), original.flatMap((b) => b.events), "same events, in order");
     assert.deepEqual(replayed.find((b) => b.snapshot)!.snapshot, original[0].snapshot);
     const counters = replayed.find((b) => b.counters)!.counters!;
     assert.deepEqual(counters, original[1].counters);
     assert.deepEqual(replayed.map((b) => b.seq), replayed.map((_, i) => i));
-    assert.equal((store.db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('batches') WHERE name = 'body'").get() as { n: number }).n, 0, "pas de lots bruts");
+    assert.equal((store.db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('batches') WHERE name = 'body'").get() as { n: number }).n, 0, "no raw batches");
   } finally {
     store.close();
   }
 });
 
-test("appartenances reconstituées : instantané, entrées et sorties vues, sorties sans entrée", () => {
+test("rebuilt memberships: snapshot, joins and leaves seen, leaves without a join", () => {
   const { store, id } = filled();
   try {
     const m = store.db.prepare("SELECT sid, group_name AS g, from_t - ? AS f, from_exact AS fe, to_t - ? AS t, to_exact AS te FROM memberships WHERE session_id = ? ORDER BY sid, g, f").all(T0, T0, id);
     assert.deepEqual(m.map((r) => ({ ...r })), [
-      { sid: "A", g: "g1", f: 0, fe: 0, t: 3001, te: 1 }, // vu dans l'instantané, sortie vue
-      { sid: "A", g: "g3", f: 3002, fe: 1, t: null, te: 0 }, // entrée vue, encore dedans
-      { sid: "B", g: "g1", f: 0, fe: 0, t: 5000, te: 1 }, // déconnexion
+      { sid: "A", g: "g1", f: 0, fe: 0, t: 3001, te: 1 }, // seen in the snapshot, leave seen
+      { sid: "A", g: "g3", f: 3002, fe: 1, t: null, te: 0 }, // join seen, still in it
+      { sid: "B", g: "g1", f: 0, fe: 0, t: 5000, te: 1 }, // disconnection
       { sid: "B", g: "g2", f: 0, fe: 0, t: 5000, te: 1 },
       { sid: "C", g: "g1", f: 1001, fe: 1, t: null, te: 0 },
-      { sid: "D", g: "g9", f: 0, fe: 0, t: 4800, te: 1 }, // sortie sans entrée vue : depuis le début
+      { sid: "D", g: "g9", f: 0, fe: 0, t: 4800, te: 1 }, // leave without a join seen: since the start
     ]);
     const clients = store.db.prepare("SELECT sid, label, connected_at - ? AS c, disconnected_at - ? AS d, disconnect_reason AS r, unsent, messages_in AS n FROM clients WHERE session_id = ? ORDER BY sid").all(T0, T0, id);
     assert.deepEqual(clients.map((r) => ({ ...r })), [
@@ -84,28 +84,28 @@ test("appartenances reconstituées : instantané, entrées et sorties vues, sort
   }
 });
 
-test("destinataires reconstitués (vue deliveries) : groupes, exclusions, tout l'espace", () => {
+test("rebuilt recipients (deliveries view): groups, exclusions, whole space", () => {
   const { store, id } = filled();
   try {
     const got = (ev: string) => (store.db.prepare("SELECT recipient FROM deliveries WHERE session_id = ? AND ev = ? ORDER BY recipient").all(id, ev) as { recipient: string }[]).map((r) => r.recipient);
-    assert.deepEqual(got("state"), ["B", "C"], "A exclu de sa propre diffusion");
-    assert.deepEqual(got("tick"), ["B", "C"], "A n'est plus dans g1");
-    assert.deepEqual(got("switched"), ["A"], "envoi direct");
-    assert.deepEqual(got("news"), ["C", "D"], "tout l'espace sauf g3 (A) ; B est parti");
+    assert.deepEqual(got("state"), ["B", "C"], "A excluded from its own broadcast");
+    assert.deepEqual(got("tick"), ["B", "C"], "A is no longer in g1");
+    assert.deepEqual(got("switched"), ["A"], "direct send");
+    assert.deepEqual(got("news"), ["C", "D"], "the whole space except g3 (A); B has left");
   } finally {
     store.close();
   }
 });
 
-test("le fichier se décrit lui-même : description, colonnes, vues, résumé", () => {
+test("the file describes itself: description, columns, views, summary", () => {
   const { store, id } = filled();
   try {
     const readme = (store.db.prepare("SELECT text FROM sockpit_readme").get() as { text: string }).text;
     assert.match(readme, /last_session/);
-    assert.match(readme, /Jamais le contenu des messages/);
+    assert.match(readme, /Never the message content/);
     const cols = store.db.prepare("SELECT description FROM sockpit_columns WHERE table_name = 'events' AND column_name = 'sender'").get() as { description: string };
-    assert.match(cols.description, /émetteur/, "description reprise du format v1");
-    // Toutes les colonnes de events sont décrites.
+    assert.match(cols.description, /sending client/, "description taken from format v1");
+    // Every column of events is described.
     const missing = store.db.prepare(`SELECT name FROM pragma_table_xinfo('events') WHERE name NOT IN
       (SELECT column_name FROM sockpit_columns WHERE table_name = 'events')`).all();
     assert.deepEqual(missing, []);
@@ -117,37 +117,37 @@ test("le fichier se décrit lui-même : description, colonnes, vues, résumé", 
     assert.equal(last.started, "2026-12-01T13:00:00.000Z");
     assert.equal(last.duration_s, 7);
     assert.equal(last.clients, 4);
-    assert.match(String(last.headline), /score incohérent/);
+    assert.match(String(last.headline), /inconsistent score/);
     const sum = store.summary(id)! as Record<string, any>;
     assert.equal(sum.groups, 4);
     assert.equal(sum.events.bcast, 3);
-    assert.equal(sum.top_types[0].ev, "tick", "classé par octets livrés");
+    assert.equal(sum.top_types[0].ev, "tick", "ranked by delivered bytes");
     assert.equal(sum.anomalies.wire_delayed, 1);
     assert.equal(sum.anomalies.unsent_packets, 4);
     assert.deepEqual(sum.anomalies.shed, ["wire"]);
-    assert.equal(sum.triggers[0].reason, "score incohérent");
+    assert.equal(sum.triggers[0].reason, "inconsistent score");
     assert.ok(sum.notes.length >= 3);
-    // D est sorti de son seul groupe sans se déconnecter : signalé.
+    // D left its only group without disconnecting: reported.
     assert.deepEqual(sum.clients_without_group.map((c: { sid: string }) => c.sid), ["D"]);
-    assert.ok(sum.notes.some((n: string) => /D est toujours connecté mais n'est plus dans aucun groupe/.test(n)));
+    assert.ok(sum.notes.some((n: string) => /D is still connected but no longer in any group/.test(n)));
     assert.equal(sum.top_direct_recipients[0].sid, "A");
   } finally {
     store.close();
   }
 });
 
-test("conversion d'un fichier de la version précédente (lots seulement)", () => {
+test("conversion of a file from the previous version (batches only)", () => {
   const dir = mkdtempSync(join(tmpdir(), "sockpit-"));
   const path = join(dir, "old.db");
   const old = new DatabaseSync(path);
-  // Schéma de l'étape 7, tel quel.
+  // Step 7 schema, as is.
   old.exec(`
     CREATE TABLE sessions (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT, started_at INTEGER NOT NULL,
       ended_at INTEGER, until INTEGER, batches INTEGER NOT NULL DEFAULT 0, events INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE batches (session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, at INTEGER NOT NULL, agent TEXT NOT NULL,
       seq INTEGER NOT NULL, events INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE INDEX batches_by_session ON batches(session_id, at);`);
-  old.prepare("INSERT INTO sessions (id, name, kind, started_at, ended_at, batches, events) VALUES (1, 'ancienne', 'freeze', ?, ?, 2, 14)").run(T0, T0 + 7000);
+  old.prepare("INSERT INTO sessions (id, name, kind, started_at, ended_at, batches, events) VALUES (1, 'old', 'freeze', ?, ?, 2, 14)").run(T0, T0 + 7000);
   for (const b of scenario()) old.prepare("INSERT INTO batches VALUES (1, ?, ?, ?, ?, ?)").run(b.t, b.agent.id, b.seq, b.events.length, JSON.stringify(b));
   old.close();
 
@@ -157,36 +157,36 @@ test("conversion d'un fichier de la version précédente (lots seulement)", () =
     assert.equal(store.get(1)!.origin, "user");
     let steps = 0;
     while (store.backfillStep(1)) steps++;
-    assert.equal(steps, 3, "un lot par pas, puis la fin");
+    assert.equal(steps, 3, "one batch per step, then the end");
     assert.equal(store.get(1)!.indexed, true);
     assert.equal((store.db.prepare("SELECT count(*) AS n FROM events WHERE session_id = 1").get() as { n: number }).n, 14);
     assert.equal((store.db.prepare("SELECT count(*) AS n FROM memberships WHERE session_id = 1").get() as { n: number }).n, 6);
     assert.equal((store.summary(1) as { clients: number }).clients, 4);
     assert.equal((store.db.prepare("SELECT mode FROM batches LIMIT 1").get() as { mode: string }).mode, "detail");
-    assert.equal(store.replay(1).flatMap((b) => b.events).length, 14, "relecture reconstituée");
+    assert.equal(store.replay(1).flatMap((b) => b.events).length, 14, "replay rebuilt");
     assert.equal(store.backfillStep(), false);
     assert.equal((store.db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('batches') WHERE name = 'body'").get() as { n: number }).n, 0,
-      "lots bruts supprimés une fois tout converti");
+      "raw batches deleted once everything is converted");
   } finally {
     store.close();
   }
   const again = new SessionStore(path);
   try {
-    assert.equal(again.backfillStep(), false, "rien à refaire au redémarrage");
+    assert.equal(again.backfillStep(), false, "nothing to redo on restart");
     assert.equal((again.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 2);
   } finally {
     again.close();
   }
 });
 
-test("export : un fichier autonome avec une seule session, sans les lots bruts", () => {
+test("export: a standalone file with a single session, without raw batches", () => {
   const dir = mkdtempSync(join(tmpdir(), "sockpit-"));
   const store = new SessionStore(join(dir, "s.db"));
   try {
-    const other = store.create("autre", "manual", T0, null);
+    const other = store.create("other", "manual", T0, null);
     store.append(other.id, batch([{ k: "in", t: T0, ns: "/", sid: "Z", ev: "x", bytes: 1 }]), T0);
     store.finish(other.id, T0 + 1);
-    const s = store.create("essai", "manual", T0, null);
+    const s = store.create("test", "manual", T0, null);
     for (const b of scenario()) store.append(s.id, b, b.t);
     store.finish(s.id, T0 + 7000);
 
@@ -196,7 +196,7 @@ test("export : un fichier autonome avec une seule session, sans les lots bruts",
     try {
       assert.deepEqual((x.prepare("SELECT id FROM sessions").all() as { id: number }[]).map((r) => r.id), [s.id]);
       assert.equal((x.prepare("SELECT count(*) AS n FROM events").get() as { n: number }).n, 14);
-      assert.equal((x.prepare("SELECT count(*) AS n FROM batches").get() as { n: number }).n, 2, "une ligne par lot reçu");
+      assert.equal((x.prepare("SELECT count(*) AS n FROM batches").get() as { n: number }).n, 2, "one row per received batch");
       assert.equal((x.prepare("SELECT id FROM last_session").get() as { id: number }).id, s.id);
       assert.ok((x.prepare("SELECT summary FROM sessions").get() as { summary: string }).summary);
       assert.equal((x.prepare("SELECT count(*) AS n FROM deliveries WHERE ev = 'tick'").get() as { n: number }).n, 2);
@@ -212,7 +212,7 @@ test("export : un fichier autonome avec une seule session, sans les lots bruts",
   }
 });
 
-test("suppression d'une session : tout part avec elle", () => {
+test("deleting a session: everything goes with it", () => {
   const { store, id } = filled();
   try {
     store.delete(id);

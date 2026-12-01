@@ -1,4 +1,4 @@
-# Tests à chaque envoi : Node 22 et 24, puis construction de l'image Docker et essai rapide.
+# Tests on every push: Node 22 and 24, then build the Docker image and run a quick check.
 name: CI
 
 on:
@@ -25,10 +25,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Paquet @sockpit/agent (contenu, aucune dépendance)
+      - name: "@sockpit/agent package (contents, no dependencies)"
         run: |
           npm pack -w @sockpit/agent --dry-run
-          node -e "const p=require('./packages/agent/package.json'); if (p.dependencies && Object.keys(p.dependencies).length) { console.error('@sockpit/agent ne doit avoir aucune dépendance'); process.exit(1) }"
+          node -e "const p=require('./packages/agent/package.json'); if (p.dependencies && Object.keys(p.dependencies).length) { console.error('@sockpit/agent must have no dependencies'); process.exit(1) }"
 
   docker:
     runs-on: ubuntu-latest
@@ -43,5 +43,5 @@ jobs:
           tags: sockpit/sockpit:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Essai de l'image (page, API, mot de passe)
+      - name: Image check (page, API, password)
         run: bash scripts/docker-smoke.sh sockpit/sockpit:ci

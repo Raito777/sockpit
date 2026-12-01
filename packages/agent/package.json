@@ -1,7 +1,7 @@
 {
   "name": "@sockpit/agent",
   "version": "0.1.0",
-  "description": "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic. Module d'observation pour Socket.IO 4, branché sans code, sans aucune dépendance.",
+  "description": "Sockpit agent: record and replay Socket.IO traffic with zero code changes and zero dependencies. The flight recorder for your WebSocket and Socket.IO traffic.",
   "keywords": [
     "socket.io",
     "websocket",

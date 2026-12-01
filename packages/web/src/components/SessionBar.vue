@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Sessions enregistrées par le collecteur : figer les dernières minutes, enregistrer jusqu'à
- * l'arrêt, ouvrir une session pour la relire, la supprimer.
+ * Sessions recorded by the collector: freeze the last minutes, record until
+ * stopped, open a session to replay it, delete it.
  */
 import { computed, onBeforeUnmount, ref } from "vue";
 import type { SessionInfo, StorageInfo } from "../data/live.js";
@@ -10,10 +10,10 @@ import { formatBytes } from "../data/describe.js";
 const props = defineProps<{ sessions: SessionInfo[]; current: SessionInfo | null; recording: SessionInfo | null; storage?: StorageInfo | null }>();
 const emit = defineEmits<{ freeze: []; record: []; stop: []; open: [id: number]; remove: [id: number] }>();
 
-const KIND: Record<SessionInfo["kind"], string> = { freeze: "figée", manual: "enregistrée", trigger: "déclenchement" };
+const KIND: Record<SessionInfo["kind"], string> = { freeze: "frozen", manual: "recorded", trigger: "triggered" };
 
-const dateFmt = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const nf = new Intl.NumberFormat("fr-FR");
+const dateFmt = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+const nf = new Intl.NumberFormat("en-US");
 
 function duration(s: SessionInfo): string {
   const end = s.endedAt ?? Date.now();
@@ -21,26 +21,26 @@ function duration(s: SessionInfo): string {
   return sec >= 60 ? `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, "0")} s` : `${sec} s`;
 }
 
-/** Libellé d'une session : genre, date, nom ou raison, durée, événements, poids. Texte brut (la raison vient du jeu). */
+/** Session label: kind, date, name or reason, duration, events, weight. Plain text (the reason comes from the game). */
 function label(s: SessionInfo): string {
   const what = s.name || s.reason || "";
-  const by = s.origin === "mcp" ? " (IA)" : "";
+  const by = s.origin === "mcp" ? " (AI)" : "";
   const size = s.bytes !== undefined ? ` · ≈ ${formatBytes(s.bytes)}` : "";
-  return `${dateFmt.format(s.startedAt)} · ${KIND[s.kind]}${by}${what ? ` · ${what}` : ""} · ${duration(s)} · ${nf.format(s.events)} évts${size}`;
+  return `${dateFmt.format(s.startedAt)} · ${KIND[s.kind]}${by}${what ? ` · ${what}` : ""} · ${duration(s)} · ${nf.format(s.events)} events${size}`;
 }
 
-// Fichier des sessions : sa taille, et la place libre (le fichier ne rétrécit pas quand on supprime).
+// Sessions file: its size, and the free space (the file doesn't shrink when a session is deleted).
 const fileLabel = computed(() => {
   const st = props.storage;
   if (!st) return "";
-  return `fichier ${formatBytes(st.fileBytes)}${st.freeBytes > 1024 * 1024 ? ` (dont ${formatBytes(st.freeBytes)} libres)` : ""}`;
+  return `file ${formatBytes(st.fileBytes)}${st.freeBytes > 1024 * 1024 ? ` (${formatBytes(st.freeBytes)} free)` : ""}`;
 });
-const fileTitle = "Taille du fichier SQLite des sessions (data/sockpit.db). La place des sessions supprimées est réutilisée par les suivantes. Le poids de chaque session est estimé au prorata de ses événements.";
+const fileTitle = "Size of the sessions SQLite file (data/sockpit.db). Space from deleted sessions is reused by the next ones. Each session's weight is estimated in proportion to its events.";
 
-// Export pour une IA : un fichier SQLite avec la seule session ouverte, qui se décrit lui-même.
+// Export for an AI: a SQLite file with only the open session, which describes itself.
 const exportUrl = computed(() => (props.current ? `/api/sessions/${props.current.id}/export` : ""));
 
-// Résumé en Markdown, à coller dans une conversation.
+// Markdown summary, to paste into a conversation.
 const copied = ref("");
 async function copySummary() {
   if (!props.current) return;
@@ -48,14 +48,14 @@ async function copySummary() {
     const res = await fetch(`/api/sessions/${props.current.id}/summary?format=md`, { method: "GET" });
     if (!res.ok) throw new Error(String(res.status));
     await navigator.clipboard.writeText(await res.text());
-    copied.value = "Résumé copié";
+    copied.value = "Summary copied";
   } catch {
-    copied.value = "Copie impossible";
+    copied.value = "Copy failed";
   }
   setTimeout(() => (copied.value = ""), 2_000);
 }
 
-// Chronomètre de l'enregistrement en cours.
+// Timer of the recording in progress.
 const now = ref(Date.now());
 const tick = setInterval(() => (now.value = Date.now()), 1_000);
 onBeforeUnmount(() => clearInterval(tick));
@@ -71,23 +71,23 @@ function onPick(ev: Event) {
 }
 
 function onRemove() {
-  if (props.current && window.confirm("Supprimer définitivement cette session ?")) emit("remove", props.current.id);
+  if (props.current && window.confirm("Permanently delete this session?")) emit("remove", props.current.id);
 }
 </script>
 
 <template>
   <div class="sessions">
-    <button title="Enregistre les dernières minutes gardées par le collecteur" @click="emit('freeze')">Figer les 5 dernières minutes</button>
-    <button v-if="!recording" @click="emit('record')">● Enregistrer</button>
-    <button v-else class="rec" @click="emit('stop')">■ Arrêter ({{ elapsed }}<template v-if="recording.bytes !== undefined"> · ≈ {{ formatBytes(recording.bytes) }}</template>)</button>
-    <select :value="current?.id ?? ''" aria-label="Sessions enregistrées" @change="onPick">
-      <option value="">Sessions enregistrées ({{ sessions.length }})</option>
+    <button title="Saves the last minutes kept by the collector" @click="emit('freeze')">Freeze the last 5 minutes</button>
+    <button v-if="!recording" @click="emit('record')">● Record</button>
+    <button v-else class="rec" @click="emit('stop')">■ Stop ({{ elapsed }}<template v-if="recording.bytes !== undefined"> · ≈ {{ formatBytes(recording.bytes) }}</template>)</button>
+    <select :value="current?.id ?? ''" aria-label="Recorded sessions" @change="onPick">
+      <option value="">Recorded sessions ({{ sessions.length }})</option>
       <option v-for="s in sessions" :key="s.id" :value="s.id">{{ label(s) }}</option>
     </select>
-    <a v-if="current" class="button" :href="exportUrl" download title="Fichier SQLite de cette session, avec sa description et son résumé : à donner tel quel à une IA">Exporter pour une IA</a>
-    <button v-if="current" title="Résumé de la session en Markdown, à coller dans une conversation" @click="copySummary">{{ copied || "Copier le résumé" }}</button>
-    <span v-if="current && current.bytes !== undefined" class="size" title="Place occupée par cette session dans le fichier (estimation)">≈ {{ formatBytes(current.bytes) }}</span>
-    <button v-if="current" class="danger" @click="onRemove">Supprimer</button>
+    <a v-if="current" class="button" :href="exportUrl" download title="SQLite file of this session, with its description and summary: hand it as is to an AI">Export for AI</a>
+    <button v-if="current" title="Session summary in Markdown, to paste into a conversation" @click="copySummary">{{ copied || "Copy summary" }}</button>
+    <span v-if="current && current.bytes !== undefined" class="size" title="Space taken by this session in the file (estimate)">≈ {{ formatBytes(current.bytes) }}</span>
+    <button v-if="current" class="danger" @click="onRemove">Delete</button>
     <span v-if="fileLabel" class="size" :title="fileTitle">{{ fileLabel }}</span>
   </div>
 </template>

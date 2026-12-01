@@ -6,14 +6,14 @@ import { FakeGame, SMALL } from "../src/data/generator.js";
 const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
 const batch = (seq: number, events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq, t: 0, mode: "detail", dropped: 0, events, ...extra });
 
-describe("enregistrement", () => {
-  test("volume par seconde, livraisons, frise continue, seconde en cours écartée", () => {
+describe("recording", () => {
+  test("volume per second, deliveries, continuous timeline, current second left out", () => {
     const r = new Recording();
     r.ingest(batch(0, [
       { k: "in", t: 1_000, ns: "/", sid: "A", ev: "move", bytes: 10, id: 1 },
       { k: "bcast", t: 1_001, ns: "/", from: "A", groups: ["g"], except: ["A"], ev: "state", bytes: 10, n: 9, cause: 1 },
       { k: "out", t: 3_500, ns: "/", sid: "A", ev: "pong", bytes: 5 },
-      // seconde en cours : pas encore dans la frise
+      // current second: not in the timeline yet
       { k: "in", t: 4_200, ns: "/", sid: "A", ev: "move", bytes: 10 },
     ]));
     const [x, inn, out, bcast, deliveries] = r.series();
@@ -24,7 +24,7 @@ describe("enregistrement", () => {
     expect(deliveries).toEqual([9, 0, 1]);
   });
 
-  test("cause et effets", () => {
+  test("cause and effects", () => {
     const r = new Recording();
     const inbound: ObsEvent = { k: "in", t: 1, ns: "/", sid: "A", ev: "switch", bytes: 1, id: 7 };
     const join: ObsEvent = { k: "join", t: 2, ns: "/", sid: "A", group: "g", cause: 7 };
@@ -36,7 +36,7 @@ describe("enregistrement", () => {
     expect(r.effects(inbound)).toEqual([join, out]);
   });
 
-  test("état des clients : instantané puis connexions, groupes, départs ; trous de séquence", () => {
+  test("client state: snapshot then connections, groups, departures; sequence gaps", () => {
     const r = new Recording();
     r.ingest(batch(0, [], { snapshot: { t: 0, namespaces: { "/": { sockets: [{ sid: "A", groups: ["g1"] }] } } } }));
     r.ingest(batch(1, [
@@ -50,14 +50,14 @@ describe("enregistrement", () => {
     expect(r.gaps).toBe(1);
   });
 
-  test("dernières secondes d'un déclenchement, plus anciennes : remises dans l'ordre", () => {
+  test("last seconds of a trigger, older: put back in order", () => {
     const r = new Recording();
     r.ingest(batch(0, [{ k: "out", t: 5_000, ns: "/", sid: "A", bytes: 1 }]));
     r.ingest(batch(1, [{ k: "in", t: 1_000, ns: "/", sid: "A", bytes: 1 }, { k: "trigger", t: 5_100, source: "error", reason: "Error: x" }]));
     expect(r.events.map((e) => e.t)).toEqual([1_000, 5_000, 5_100]);
   });
 
-  test("taille bornée : les plus anciens partent", () => {
+  test("bounded size: the oldest go first", () => {
     const r = new Recording(1_000);
     const game = new FakeGame(SMALL);
     for (let t = 100; t <= 60_000; t += 100) r.ingest(game.next(t));
@@ -66,7 +66,7 @@ describe("enregistrement", () => {
     expect(r.series()[0][0]).toBeGreaterThanOrEqual(Math.floor(r.events[0].t / 1000));
   });
 
-  test("indexAt : premier indice à l'heure donnée", () => {
+  test("indexAt: first index at the given time", () => {
     const list = [{ t: 1 }, { t: 2 }, { t: 2 }, { t: 5 }];
     expect(indexAt(list, 0)).toBe(0);
     expect(indexAt(list, 2)).toBe(1);
@@ -75,12 +75,12 @@ describe("enregistrement", () => {
   });
 });
 
-describe("état des groupes à un instant (carte rejouée)", () => {
+describe("group state at a given time (replayed map)", () => {
   const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
   let seq = 0;
   const batch = (t: number, events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq: seq++, t, mode: "detail", dropped: 0, events, ...extra });
 
-  test("entrées, sorties, départs : l'état suit l'heure demandée, pas la fin", () => {
+  test("joins, leaves, departures: the state follows the requested time, not the end", () => {
     seq = 0;
     const rec = new Recording();
     rec.ingest(batch(100, [], { snapshot: { t: 100, namespaces: { "/": { sockets: [{ sid: "A", groups: ["g1"] }] } } } }));
@@ -93,14 +93,14 @@ describe("état des groupes à un instant (carte rejouée)", () => {
     expect(groupsOf(6_500)).toEqual({ A: ["g1", "g2"], B: ["g1"] });
     expect(groupsOf(12_200)).toEqual({ A: ["g2"], B: ["g1"] });
     expect(groupsOf(20_000)).toEqual({ A: ["g2"] });
-    // Retour en arrière après être allé à la fin.
+    // Going back after going to the end.
     expect(groupsOf(960)).toEqual({ A: ["g1"], B: ["g1"] });
-    // Même état, même clé (la carte ne refait pas sa disposition).
+    // Same state, same key (the map doesn't redo its layout).
     expect(rec.stateAt(7_000).key).toBe(rec.stateAt(8_000).key);
     expect(rec.stateAt(7_000).key).not.toBe(rec.stateAt(12_100).key);
   });
 
-  test("événements arrivés en retard : rangés à leur place", () => {
+  test("events arriving late: put in their place", () => {
     seq = 0;
     const rec = new Recording();
     rec.ingest(batch(100, [{ k: "connect", t: 50, ns: "/", sid: "A" }]));
@@ -110,7 +110,7 @@ describe("état des groupes à un instant (carte rejouée)", () => {
     expect([...rec.stateAt(19_500).clients.get("A")!.groups].sort()).toEqual(["g0", "g1"]);
   });
 
-  test("faux jeu de 60 s : l'état à chaque instant correspond à celui du jeu à ce moment", () => {
+  test("60 s fake game: the state at each time matches the game's at that moment", () => {
     const game = new FakeGame(SMALL);
     const rec = new Recording();
     const states: [number, string][] = [];
@@ -122,14 +122,14 @@ describe("état des groupes à un instant (carte rejouée)", () => {
   });
 });
 
-describe("état avant le premier instantané (session commencée entre deux instantanés)", () => {
+describe("state before the first snapshot (session started between two snapshots)", () => {
   const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
   let seq = 0;
   const batch = (t: number, events: ObsEvent[], extra: Partial<Batch> = {}): Batch => ({ v: 1, agent, seq: seq++, t, mode: "detail", dropped: 0, events, ...extra });
 
-  test("reconstitué à rebours depuis l'instantané : entrées, sorties, départs défaits", () => {
+  test("rebuilt backwards from the snapshot: joins, leaves, departures undone", () => {
     const rec = new Recording();
-    // Pas d'instantané au début : seulement des changements.
+    // No snapshot at the start: only changes.
     rec.ingest(batch(1_000, [{ k: "join", t: 500, ns: "/", sid: "A", group: "g2" }]));
     rec.ingest(batch(2_000, [{ k: "leave", t: 1_500, ns: "/", sid: "B", group: "g1" }, { k: "disconnect", t: 1_500, ns: "/", sid: "B", reason: "x" }]));
     rec.ingest(batch(3_000, [], { snapshot: { t: 3_000, namespaces: { "/": { sockets: [{ sid: "A", groups: ["g1", "g2"] }, { sid: "C", groups: ["g3"] }] } } } }));

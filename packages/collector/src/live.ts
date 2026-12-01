@@ -1,6 +1,6 @@
 /**
- * Messages du collecteur vers la page (WebSocket `/live`). Le collecteur ne transforme pas les
- * lots : la page reçoit le format v1 tel que le module l'a envoyé.
+ * Messages from the collector to the page (WebSocket `/live`). The collector does not transform
+ * batches: the page receives format v1 as the module sent it.
  */
 
 import type { AgentInfo, Batch, Counters } from "@sockpit/protocol";
@@ -10,24 +10,24 @@ export type { SessionInfo, StorageInfo };
 
 export interface AgentSummary {
   agent: AgentInfo;
-  /** heure de réception du dernier lot (ms) */
+  /** reception time of the last batch (ms) */
   lastSeen: number;
   mode: Batch["mode"];
   batches: number;
   events: number;
-  /** événements perdus signalés par le module */
+  /** lost events reported by the module */
   dropped: number;
-  /** trous dans les numéros de lot (lots perdus en route) */
+  /** gaps in batch numbers (batches lost on the way) */
   gaps: number;
   lastCounters?: Counters;
 }
 
 export type LiveMessage =
-  /** à l'ouverture : agents connus et dernières secondes de la boîte noire */
+  /** on open: known agents and the last seconds of the black box */
   | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage: StorageInfo }
-  /** la liste des sessions a changé (création, fin, suppression), ou toutes les 2 s pendant un enregistrement (taille) */
+  /** the session list changed (created, ended, deleted), or every 2 s during a recording (size) */
   | { type: "sessions"; t: number; sessions: SessionInfo[]; storage: StorageInfo }
-  /** lots reçus depuis le message précédent (envoyés toutes les 100 ms au plus) */
+  /** batches received since the previous message (sent every 100 ms at most) */
   | { type: "batches"; t: number; batches: Batch[] }
-  /** la page ne suit pas (réseau lent, onglet en arrière-plan) : lots non envoyés */
+  /** the page can't keep up (slow network, background tab): batches not sent */
   | { type: "lag"; t: number; skipped: number };

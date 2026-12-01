@@ -1,26 +1,26 @@
 /**
- * Enregistrement côté page : les événements reçus (triés par heure), le volume par seconde pour
- * la frise, le lien cause → effet, et l'état des clients et des groupes.
+ * Page-side recording: the events received (sorted by time), volume per second for
+ * the timeline, the cause → effect link, and the state of clients and groups.
  *
- * Volontairement hors de la réactivité de Vue (des centaines de milliers d'objets) : la page
- * observe un numéro de version incrémenté à chaque lot.
+ * Deliberately outside Vue's reactivity (hundreds of thousands of objects): the page
+ * watches a version number incremented with each batch.
  */
 
 import type { Batch, Counters, ObsEvent } from "@sockpit/protocol";
 
-/** Volume d'une seconde. */
+/** Volume of one second. */
 export interface Bucket {
-  /** messages client → serveur */
+  /** client → server messages */
   in: number;
-  /** envois directs */
+  /** direct sends */
   out: number;
-  /** diffusions (une par envoi, quel que soit le nombre de destinataires) */
+  /** broadcasts (one per send, whatever the number of recipients) */
   bcast: number;
-  /** livraisons : 1 par envoi direct, n par diffusion */
+  /** deliveries: 1 per direct send, n per broadcast */
   deliveries: number;
-  /** écritures retardées sur le réseau */
+  /** delayed network writes */
   wire: number;
-  /** déclenchements d'enregistrement */
+  /** recording triggers */
   trigger: number;
 }
 
@@ -30,21 +30,21 @@ export interface ClientState {
   groups: Set<string>;
 }
 
-/** État des clients et des groupes à un instant (carte rejouée). */
+/** State of clients and groups at a given time (replayed map). */
 export interface MembershipState {
-  /** change quand l'état change : la carte ne refait sa disposition que dans ce cas */
+  /** changes when the state changes: the map only redoes its layout in that case */
   key: string;
   clients: Map<string, ClientState>;
 }
 
 const MEMBERSHIP = new Set<ObsEvent["k"]>(["connect", "disconnect", "join", "leave"]);
-/** un point de reprise de l'état des clients toutes les 5 s d'enregistrement */
+/** a state checkpoint of the clients every 5 s of recording */
 const CHECKPOINT_MS = 5_000;
 
 interface Checkpoint {
-  /** heure couverte : tout ce qui précède est appliqué */
+  /** time covered: everything before it is applied */
   t: number;
-  /** nombre d'éléments de `timeline` déjà appliqués */
+  /** number of `timeline` items already applied */
   n: number;
   clients: Map<string, ClientState>;
 }
@@ -58,36 +58,36 @@ const cloneClients = (m: Map<string, ClientState>) => {
 const emptyBucket = (): Bucket => ({ in: 0, out: 0, bcast: 0, deliveries: 0, wire: 0, trigger: 0 });
 
 export class Recording {
-  /** événements triés par `t` (ordre d'arrivée à heure égale) */
+  /** events sorted by `t` (arrival order for equal times) */
   events: ObsEvent[] = [];
-  /** volume par seconde (clé : seconde depuis l'époque) */
+  /** volume per second (key: second since the epoch) */
   readonly buckets = new Map<number, Bucket>();
   readonly clients = new Map<string, ClientState>();
   lastCounters: Counters | undefined;
-  /** lots reçus, événements perdus signalés par le module, trous de séquence */
+  /** batches received, lost events reported by the module, sequence gaps */
   batches = 0;
   dropped = 0;
   gaps = 0;
-  /** événements retirés au début pour rester sous `maxEvents` */
+  /** events removed at the start to stay under `maxEvents` */
   evicted = 0;
   private byId = new Map<number, ObsEvent>();
   private effectsOf = new Map<number, ObsEvent[]>();
   private lastSeq = new Map<string, number>();
   /**
-   * Connexions, départs, entrées et sorties de groupe, triés par heure, et points de reprise de
-   * l'état : de quoi reconstituer qui est dans quel groupe à n'importe quel instant (relecture).
+   * Connections, departures, group joins and leaves, sorted by time, and state
+   * checkpoints: enough to rebuild who is in which group at any time (replay).
    */
   private timeline: ObsEvent[] = [];
   private checkpoints: Checkpoint[] = [];
-  /** premier point de reprise pris sur un instantané complet (-1 : aucun) */
+  /** first checkpoint taken from a full snapshot (-1: none) */
   private firstSnapshot = -1;
-  /** change à chaque point de reprise retiré : les clés d'état d'avant ne valent plus */
+  /** changes with each checkpoint removed: earlier state keys are no longer valid */
   private generation = 0;
   private stateCache: MembershipState | undefined;
 
   constructor(readonly maxEvents = 500_000) {}
 
-  /** Ajoute un lot ; renvoie les événements ajoutés (triés). */
+  /** Adds a batch; returns the added events (sorted). */
   ingest(batch: Batch): ObsEvent[] {
     this.batches++;
     this.dropped += batch.dropped;
@@ -104,7 +104,7 @@ export class Recording {
       this.index(e);
       if (MEMBERSHIP.has(e.k)) this.addToTimeline(e);
     }
-    // Les dernières secondes envoyées après un déclenchement sont plus anciennes : rare, on retrie.
+    // The last seconds sent after a trigger are older: rare, re-sort.
     if (added.length && added[0].t < lastT) this.events.sort((a, b) => a.t - b.t);
     const last = this.events.length ? this.events[this.events.length - 1].t : batch.t;
     const cp = this.checkpoints[this.checkpoints.length - 1];
@@ -117,13 +117,13 @@ export class Recording {
   }
 
   /**
-   * Clients et groupes à l'instant `t` : dernier point de reprise avant `t`, puis connexions,
-   * départs, entrées et sorties de groupe jusqu'à `t`. Avant le premier point de reprise : celui-ci.
-   * Le résultat est gardé tant que l'état ne change pas (même clé).
+   * Clients and groups at time `t`: last checkpoint before `t`, then connections,
+   * departures, group joins and leaves up to `t`. Before the first checkpoint: that one.
+   * The result is kept as long as the state doesn't change (same key).
    */
   stateAt(t: number): MembershipState {
     const cps = this.checkpoints;
-    if (!cps.length) return { key: "vide", clients: this.clients };
+    if (!cps.length) return { key: "empty", clients: this.clients };
     let lo = 0;
     let hi = cps.length;
     while (lo < hi) {
@@ -131,8 +131,8 @@ export class Recording {
       if (cps[mid].t <= t) lo = mid + 1;
       else hi = mid;
     }
-    // Avant le premier instantané, l'état n'est connu que par ce qui a changé : on part de cet
-    // instantané et on défait, à rebours, les entrées, sorties, connexions et départs jusqu'à `t`.
+    // Before the first snapshot, the state is only known through what changed: start from that
+    // snapshot and undo, backwards, the joins, leaves, connections and departures down to `t`.
     const f = this.firstSnapshot;
     if (f >= 0 && lo - 1 < f) {
       const snap = cps[f];
@@ -148,7 +148,7 @@ export class Recording {
     let end = cp.n;
     if (t >= cp.t) {
       end = Math.max(cp.n, indexAt(this.timeline, t + 1));
-      // indexAt : premier élément ≥ t + 1 ; heures entières en ms
+      // indexAt: first item ≥ t + 1; whole times in ms
     }
     const key = `${this.generation}:${i}:${end}`;
     if (this.stateCache?.key === key) return this.stateCache;
@@ -161,7 +161,7 @@ export class Recording {
     const tl = this.timeline;
     const lastCp = this.checkpoints[this.checkpoints.length - 1];
     if ((tl.length && e.t < tl[tl.length - 1].t) || (lastCp && e.t < lastCp.t)) {
-      // Arrivé en retard : rangé à sa place ; les points de reprise postérieurs ne valent plus.
+      // Arrived late: put in its place; later checkpoints are no longer valid.
       const at = indexAt(tl, e.t + 1);
       tl.splice(at, 0, e);
       const keep = this.checkpoints.findIndex((c) => c.t > e.t);
@@ -175,17 +175,17 @@ export class Recording {
     }
   }
 
-  /** Message entrant d'id donné (pour remonter à la cause d'un envoi). */
+  /** Incoming message with the given id (to trace back the cause of a send). */
   cause(e: ObsEvent): ObsEvent | undefined {
     return "cause" in e && e.cause !== undefined ? this.byId.get(e.cause) : undefined;
   }
 
-  /** Envois, entrées et sorties de groupe provoqués par un message entrant. */
+  /** Sends, group joins and leaves caused by an incoming message. */
   effects(e: ObsEvent): ObsEvent[] {
     return e.k === "in" && e.id !== undefined ? (this.effectsOf.get(e.id) ?? []) : [];
   }
 
-  /** Écritures retardées vers ce client dans la seconde qui suit `t`. */
+  /** Delayed writes to this client within the second after `t`. */
   wireAfter(sid: string, t: number, withinMs = 1_000): ObsEvent[] {
     const out: ObsEvent[] = [];
     for (let i = indexAt(this.events, t); i < this.events.length && this.events[i].t <= t + withinMs; i++) {
@@ -196,8 +196,8 @@ export class Recording {
   }
 
   /**
-   * Données de la frise : secondes et séries alignées, pour uPlot. La seconde la plus récente,
-   * encore en cours, est laissée de côté (sinon les courbes plongent à droite en direct).
+   * Timeline data: seconds and aligned series, for uPlot. The most recent second,
+   * still in progress, is left out (otherwise the curves dive on the right when live).
    */
   series(): [number[], number[], number[], number[], number[]] {
     const secs = [...this.buckets.keys()].sort((a, b) => a - b);
@@ -208,7 +208,7 @@ export class Recording {
     const bcast: number[] = [];
     const deliveries: number[] = [];
     if (secs.length === 0) return [x, inn, out, bcast, deliveries];
-    // Secondes sans événement : zéro, pour une frise continue.
+    // Seconds without events: zero, for a continuous timeline.
     for (let s = secs[0]; s <= secs[secs.length - 1]; s++) {
       const b = this.buckets.get(s) ?? emptyBucket();
       x.push(s);
@@ -293,7 +293,7 @@ export class Recording {
     }
     const first = this.events.length ? Math.floor(this.events[0].t / 1000) : Infinity;
     for (const s of this.buckets.keys()) if (s < first) this.buckets.delete(s);
-    // Points de reprise : on garde le dernier avant le premier événement restant.
+    // Checkpoints: keep the last one before the first remaining event.
     const firstT = this.events.length ? this.events[0].t : Infinity;
     let k = 0;
     while (k + 1 < this.checkpoints.length && this.checkpoints[k + 1].t <= firstT) k++;
@@ -302,14 +302,14 @@ export class Recording {
       const drop = this.checkpoints[0].n;
       this.timeline.splice(0, drop);
       for (const c of this.checkpoints) c.n -= drop;
-      // Le premier point de reprise gardé sert de base : on ne remonte plus avant lui.
+      // The first checkpoint kept serves as the base: never go back before it.
       this.firstSnapshot = Math.max(0, this.firstSnapshot - k);
       this.generation++;
     }
   }
 }
 
-/** Applique une connexion, un départ, une entrée ou une sortie de groupe à un état. */
+/** Applies a connection, departure, group join or leave to a state. */
 function applyMembership(clients: Map<string, ClientState>, e: ObsEvent) {
   switch (e.k) {
     case "connect":
@@ -330,14 +330,14 @@ function applyMembership(clients: Map<string, ClientState>, e: ObsEvent) {
   }
 }
 
-/** Défait une connexion, un départ, une entrée ou une sortie de groupe (remonter le temps). */
+/** Undoes a connection, departure, group join or leave (going back in time). */
 function undoMembership(clients: Map<string, ClientState>, e: ObsEvent) {
   switch (e.k) {
     case "connect":
       clients.delete(e.sid);
       break;
     case "disconnect":
-      // Ses groupes reviennent avec les sorties qui ont précédé son départ (défaites ensuite).
+      // Its groups come back with the leaves that preceded its departure (undone afterwards).
       if (!clients.has(e.sid)) clients.set(e.sid, { sid: e.sid, groups: new Set() });
       break;
     case "join":
@@ -352,7 +352,7 @@ function undoMembership(clients: Map<string, ClientState>, e: ObsEvent) {
   }
 }
 
-/** Groupes et leurs membres, et clients sans groupe, d'un état. */
+/** Groups and their members, and clients without a group, of a state. */
 export function groupsOf(clients: Map<string, ClientState>): { groups: Map<string, string[]>; loose: string[] } {
   const groups = new Map<string, string[]>();
   const loose: string[] = [];
@@ -367,7 +367,7 @@ export function groupsOf(clients: Map<string, ClientState>): { groups: Map<strin
   return { groups, loose };
 }
 
-/** Premier indice dont l'heure est ≥ t (recherche dichotomique ; `list` triée par `t`). */
+/** First index whose time is ≥ t (binary search; `list` sorted by `t`). */
 export function indexAt(list: readonly { t: number }[], t: number): number {
   let lo = 0;
   let hi = list.length;

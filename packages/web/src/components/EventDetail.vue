@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** Détail d'un événement : émetteur, groupes, destinataires, cause, effets, écriture retardée. */
+/** Event detail: sender, groups, recipients, cause, effects, delayed write. */
 import { computed } from "vue";
 import type { ObsEvent } from "@sockpit/protocol";
 import type { Recording } from "../data/recording.js";
@@ -11,42 +11,42 @@ const emit = defineEmits<{ select: [e: ObsEvent] }>();
 const fields = computed(() => {
   const e = props.event;
   if (!e) return [];
-  const rows: [string, string][] = [["heure", clock(e.t)], ["type", KIND_LABELS[e.k]]];
+  const rows: [string, string][] = [["time", clock(e.t)], ["kind", KIND_LABELS[e.k]]];
   const name = eventName(e);
-  if (name) rows.push(["nom", name]);
-  if ("ns" in e) rows.push(["espace", e.ns]);
+  if (name) rows.push(["name", name]);
+  if ("ns" in e) rows.push(["space", e.ns]);
   switch (e.k) {
     case "in":
-      rows.push(["émetteur", e.sid], ["taille", `${e.bytes} octets (estimés)`]);
-      if (e.id !== undefined) rows.push(["n° du message", String(e.id)]);
+      rows.push(["sender", e.sid], ["size", `${e.bytes} bytes (estimated)`]);
+      if (e.id !== undefined) rows.push(["message no.", String(e.id)]);
       break;
     case "out":
-      rows.push(["émetteur", "serveur"], ["destinataire", e.sid], ["taille", `${e.bytes} octets (estimés)`]);
+      rows.push(["sender", "server"], ["recipient", e.sid], ["size", `${e.bytes} bytes (estimated)`]);
       break;
     case "bcast":
       rows.push(
-        ["émetteur", e.from === "server" ? "serveur" : e.from],
-        ["groupes", e.groups.length ? e.groups.join(", ") : "tout l'espace"],
-        ["exclus", e.except.join(", ") || "aucun"],
-        ["destinataires", String(e.n)],
-        ["taille", `${e.bytes} octets (estimés) × ${e.n}`],
+        ["sender", e.from === "server" ? "server" : e.from],
+        ["groups", e.groups.length ? e.groups.join(", ") : "whole space"],
+        ["excluded", e.except.join(", ") || "none"],
+        ["recipients", String(e.n)],
+        ["size", `${e.bytes} bytes (estimated) × ${e.n}`],
       );
       break;
     case "join":
     case "leave":
-      rows.push(["client", e.sid], ["groupe", e.group]);
+      rows.push(["client", e.sid], ["group", e.group]);
       break;
     case "connect":
-      rows.push(["client", e.sid], ["nom lisible", e.label ?? "(non envoyé)"]);
+      rows.push(["client", e.sid], ["readable name", e.label ?? "(not sent)"]);
       break;
     case "disconnect":
-      rows.push(["client", e.sid], ["raison", e.reason], ["jamais écrits", String(e.unsent ?? 0)]);
+      rows.push(["client", e.sid], ["reason", e.reason], ["never written", String(e.unsent ?? 0)]);
       break;
     case "wire":
-      rows.push(["client", e.sid], ["paquets", String(e.packets)], ["attente", `${e.waitMs} ms`]);
+      rows.push(["client", e.sid], ["packets", String(e.packets)], ["wait", `${e.waitMs} ms`]);
       break;
     case "trigger":
-      rows.push(["source", e.source], ["raison", e.reason]);
+      rows.push(["source", e.source], ["reason", e.reason]);
       break;
   }
   return rows;
@@ -58,14 +58,14 @@ const delays = computed(() => {
   void props.version;
   const e = props.event;
   if (!e || (e.k !== "out" && e.k !== "bcast")) return [];
-  // Envoi direct : le destinataire. Diffusion : on ne sait pas qui a attendu sans le détail par client.
+  // Direct send: the recipient. Broadcast: we can't tell who waited without per-client detail.
   return e.k === "out" ? props.recording.wireAfter(e.sid, e.t) : [];
 });
 </script>
 
 <template>
-  <aside class="detail" aria-label="Détail du message">
-    <p v-if="!event" class="hint">Cliquez sur un message de la console pour voir son détail.</p>
+  <aside class="detail" aria-label="Message detail">
+    <p v-if="!event" class="hint">Click a message in the console to see its detail.</p>
     <template v-else>
       <h2>{{ route(event) }}</h2>
       <dl>
@@ -77,21 +77,21 @@ const delays = computed(() => {
       <section v-if="event.k === 'out' || event.k === 'bcast' || event.k === 'join' || event.k === 'leave'">
         <h3>Cause</h3>
         <button v-if="cause" class="link" @click="emit('select', cause)">{{ clock(cause.t) }} · {{ eventName(cause) }} · {{ route(cause) }}</button>
-        <p v-else-if="event.cause !== undefined" class="hint">Message n° {{ event.cause }} hors de l'enregistrement.</p>
-        <p v-else class="hint">Aucune (boucle de jeu, minuteur, ou lien cause → effet coupé).</p>
+        <p v-else-if="event.cause !== undefined" class="hint">Message no. {{ event.cause }} is outside the recording.</p>
+        <p v-else class="hint">None (game loop, timer, or cause → effect link cut).</p>
       </section>
       <section v-if="event.k === 'in'">
-        <h3>Effets ({{ effects.length }})</h3>
+        <h3>Effects ({{ effects.length }})</h3>
         <ul>
           <li v-for="(x, i) in effects" :key="i">
             <button class="link" @click="emit('select', x)">{{ KIND_LABELS[x.k] }} · {{ eventName(x) }} · {{ route(x) }}</button>
           </li>
         </ul>
-        <p v-if="!effects.length" class="hint">Aucun envoi provoqué par ce message.</p>
+        <p v-if="!effects.length" class="hint">This message caused no send.</p>
       </section>
       <section v-if="event.k === 'out'">
-        <h3>Écriture sur le réseau</h3>
-        <p v-if="!delays.length" class="hint">Écrit aussitôt (aucune attente signalée dans la seconde).</p>
+        <h3>Network write</h3>
+        <p v-if="!delays.length" class="hint">Written immediately (no wait reported within a second).</p>
         <p v-for="(w, i) in delays" :key="i">{{ clock(w.t) }} · {{ route(w) }}</p>
       </section>
     </template>

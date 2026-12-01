@@ -22,8 +22,8 @@ function batches(seconds: number): Batch[] {
   return out;
 }
 
-describe("sessions enregistrées", () => {
-  test("ouvrir une session : direct débranché, frise sur toute la session, curseur au début", async () => {
+describe("recorded sessions", () => {
+  test("opening a session: live feed detached, timeline over the whole session, cursor at the start", async () => {
     const data = batches(5);
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ session: session(), batches: data }), { headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
@@ -37,7 +37,7 @@ describe("sessions enregistrées", () => {
     expect(s.cursor.value).toBe(s.recording.value.events[0].t);
   });
 
-  test("lecture : le curseur avance à la vitesse choisie et s'arrête à la fin de la session", async () => {
+  test("playback: the cursor moves at the chosen speed and stops at the end of the session", async () => {
     vi.useFakeTimers();
     const data = batches(5);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ session: session(), batches: data }))));
@@ -57,7 +57,7 @@ describe("sessions enregistrées", () => {
     expect(s.source.value).toBe("session");
   });
 
-  test("lecture en direct : rejoint le direct en arrivant au bout", () => {
+  test("live playback: rejoins the live feed when reaching the end", () => {
     vi.useFakeTimers();
     const s = useSockpit();
     for (const b of batches(3)) s.ingest(b);
@@ -69,14 +69,14 @@ describe("sessions enregistrées", () => {
     expect(s.playing.value).toBe(false);
   });
 
-  test("barre des sessions : libellés en texte, enregistrement en cours, suppression confirmée", async () => {
+  test("sessions bar: labels as text, recording in progress, confirmed deletion", async () => {
     const hostile = session({ id: 3, kind: "trigger", reason: 'game: <img src=x onerror="alert(1)">' });
     const rec = session({ id: 4, kind: "manual", endedAt: null, startedAt: Date.now() - 65_000 });
     const w = mount(SessionBar, { props: { sessions: [rec, hostile], current: hostile, recording: rec } });
     expect(w.find("img").exists()).toBe(false);
     expect(w.text()).toContain("<img src=x");
-    expect(w.text()).toContain("déclenchement");
-    expect(w.text()).toMatch(/Arrêter \(1:0[45]\)/);
+    expect(w.text()).toContain("triggered");
+    expect(w.text()).toMatch(/Stop \(1:0[45]\)/);
     vi.stubGlobal("confirm", () => true);
     await w.find("button.danger").trigger("click");
     expect(w.emitted("remove")![0]).toEqual([3]);
@@ -84,41 +84,41 @@ describe("sessions enregistrées", () => {
     expect(w.emitted("open")![0]).toEqual([4]);
   });
 
-  test("export pour une IA et copie du résumé de la session ouverte", async () => {
+  test("export for an AI and copy of the open session's summary", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });
     const fetchMock = vi.fn(async () => new Response("# Session Sockpit 7", { headers: { "content-type": "text/markdown" } }));
     vi.stubGlobal("fetch", fetchMock);
     const w = mount(SessionBar, { props: { sessions: [session({ origin: "mcp" })], current: session(), recording: null } });
     expect(w.find("a[download]").attributes("href")).toBe("/api/sessions/7/export");
-    expect(w.text()).toContain("(IA)");
-    const copy = w.findAll("button").find((b) => b.text() === "Copier le résumé")!;
+    expect(w.text()).toContain("(AI)");
+    const copy = w.findAll("button").find((b) => b.text() === "Copy summary")!;
     await copy.trigger("click");
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("# Session Sockpit 7"));
     expect(fetchMock).toHaveBeenCalledWith("/api/sessions/7/summary?format=md", { method: "GET" });
-    await vi.waitFor(() => expect(copy.text()).toBe("Résumé copié"));
+    await vi.waitFor(() => expect(copy.text()).toBe("Summary copied"));
     const empty = mount(SessionBar, { props: { sessions: [], current: null, recording: null } });
     expect(empty.find("a[download]").exists()).toBe(false);
   });
 });
 
-describe("poids des enregistrements", () => {
-  test("tailles lisibles", async () => {
+describe("recording weight", () => {
+  test("readable sizes", async () => {
     const { formatBytes } = await import("../src/data/describe.js");
-    expect(formatBytes(0)).toBe("0 Ko");
-    expect(formatBytes(300)).toBe("1 Ko");
-    expect(formatBytes(820 * 1024)).toBe("820 Ko");
-    expect(formatBytes(4.2 * 1024 ** 2).replace(/\s/g, " ")).toBe("4,2 Mo");
-    expect(formatBytes(48.4 * 1024 ** 2)).toBe("48 Mo");
-    expect(formatBytes(1.3 * 1024 ** 3).replace(/\s/g, " ")).toBe("1,3 Go");
+    expect(formatBytes(0)).toBe("0 KB");
+    expect(formatBytes(300)).toBe("1 KB");
+    expect(formatBytes(820 * 1024)).toBe("820 KB");
+    expect(formatBytes(4.2 * 1024 ** 2)).toBe("4.2 MB");
+    expect(formatBytes(48.4 * 1024 ** 2)).toBe("48 MB");
+    expect(formatBytes(1.3 * 1024 ** 3)).toBe("1.3 GB");
   });
 
-  test("liste des sessions : poids de chacune et taille du fichier", async () => {
+  test("session list: weight of each one and file size", async () => {
     const { mount } = await import("@vue/test-utils");
     const SessionBar = (await import("../src/components/SessionBar.vue")).default;
     const s = { id: 1, name: "", kind: "manual" as const, reason: null, startedAt: 0, endedAt: 60_000, until: null, batches: 1, events: 10, bytes: 24 * 1024 ** 2 };
     const w = mount(SessionBar, { props: { sessions: [s], current: s, recording: null, storage: { fileBytes: 300 * 1024 ** 2, freeBytes: 50 * 1024 ** 2 } } });
-    expect(w.find("option[value='1']").text()).toContain("≈ 24 Mo");
-    expect(w.text()).toContain("fichier 300 Mo (dont 50 Mo libres)");
+    expect(w.find("option[value='1']").text()).toContain("≈ 24 MB");
+    expect(w.text()).toContain("file 300 MB (50 MB free)");
   });
 });

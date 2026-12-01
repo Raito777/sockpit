@@ -1,9 +1,9 @@
 /**
- * Ce qui se calcule à la fin d'une session, à partir de ses événements et de ses instantanés :
- * - `memberships` : qui était dans quel groupe, quand (entrées et sorties vues, ou déduites d'un
- *   instantané ou du début de la session) ;
- * - `clients` : un joueur par ligne (connexion, déconnexion, nom, messages envoyés) ;
- * - le résumé de la session (JSON dans `sessions.summary`).
+ * What is computed at the end of a session, from its events and snapshots:
+ * - `memberships`: who was in which group, when (joins and leaves seen, or inferred from a
+ *   snapshot or the start of the session);
+ * - `clients`: one player per row (connection, disconnection, name, messages sent);
+ * - the session summary (JSON in `sessions.summary`).
  */
 
 import type { DatabaseSync } from "node:sqlite";
@@ -35,7 +35,7 @@ interface ClientRow {
 
 interface Activity { agent: string; ns: string; sid: string; first: number; last: number; messagesIn: number; bytesIn: number }
 
-/** Reconstitue `memberships` et `clients` d'une session (remplace ce qui existait). */
+/** Rebuilds a session's `memberships` and `clients` (replaces what existed). */
 function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: number, activity: Map<string, Activity>) {
   const facts: Fact[] = [];
   let order = 0;
@@ -54,9 +54,9 @@ function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: nu
 
   const out: Membership[] = [];
   const clients = new Map<string, ClientRow>();
-  /** appartenances ouvertes : clé agent|ns|sid|groupe */
+  /** open memberships: key agent|ns|sid|group */
   const open = new Map<string, Membership>();
-  /** dernière fois qu'on a vu entrer ou sortir ce client de ce groupe */
+  /** last time this client was seen joining or leaving this group */
   const touched = new Map<string, number>();
   const key = (agent: string, ns: string, sid: string, group: string) => `${agent}\u0000${ns}\u0000${sid}\u0000${group}`;
   const clientKey = (agent: string, ns: string, sid: string) => `${agent}\u0000${ns}\u0000${sid}`;
@@ -69,7 +69,7 @@ function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: nu
     }
     return c;
   };
-  /** début présumé d'une appartenance dont l'entrée n'a pas été vue */
+  /** presumed start of a membership whose join was not seen */
   const presumedStart = (agent: string, ns: string, sid: string, k: string) =>
     touched.get(k) ?? clients.get(clientKey(agent, ns, sid))?.connectedAt ?? sessionStart;
 
@@ -88,7 +88,7 @@ function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: nu
             }
           }
         }
-        // Appartenances ouvertes absentes de l'instantané : sorties sans qu'on l'ait vu.
+        // Open memberships missing from the snapshot: left without us seeing it.
         for (const [k, m] of open) {
           if (m.agent !== f.agent || m.ns !== ns || present.has(k)) continue;
           m.to = f.t;
@@ -127,7 +127,7 @@ function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: nu
           out.push(m);
           open.delete(k);
         } else if (!touched.has(k)) {
-          // Sortie d'un groupe où on ne l'avait pas vu entrer : il y était depuis le début.
+          // Left a group we never saw it join: it was there from the start.
           out.push({ agent, ns, sid, group: f.group!, from: presumedStart(agent, ns, sid, k), fromExact: 0, to: f.t, toExact: 1 });
         }
       }
@@ -140,7 +140,7 @@ function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: nu
   const ins = db.prepare("INSERT INTO memberships (session_id, agent, ns, sid, group_name, from_t, from_exact, to_t, to_exact) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   for (const m of out) ins.run(sessionId, m.agent, m.ns, m.sid, m.group, m.from, m.fromExact, m.to, m.toExact);
 
-  // Joueurs : ceux vus dans les faits, plus tous ceux qui apparaissent dans un événement.
+  // Players: those seen in the facts, plus everyone who appears in an event.
   db.prepare("DELETE FROM clients WHERE session_id = ?").run(sessionId);
   const insClient = db.prepare(`INSERT INTO clients (session_id, agent, ns, sid, label, connected_at, disconnected_at, disconnect_reason, unsent,
     first_seen, last_seen, messages_in, bytes_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -171,24 +171,24 @@ const fromArray = (r: unknown[]): ScanRow => ({
   unsent: r[10] as number | null, reason: r[11] as string | null, trigger_source: r[12] as string | null,
 });
 
-/** Au-delà de cette taille, un message est signalé comme gros dans le résumé. */
+/** Above this size, a message is flagged as large in the summary. */
 const BIG_MESSAGE = 100 * 1024;
 
 /**
- * Calcule appartenances, joueurs et résumé d'une session en un seul passage sur ses événements
- * (la session entière peut compter plus d'un million d'événements). Renvoie le résumé.
+ * Computes memberships, players and the summary of a session in a single pass over its events
+ * (a whole session can hold more than a million events). Returns the summary.
  */
 const key = (agent: string, ns: string, sid: string) => `${agent}\u0000${ns}\u0000${sid}`;
 
 /**
- * Totaux d'une session, tenus à jour événement par événement : à l'écriture des lots (la fin de
- * session n'a plus rien à relire), ou en relisant la table `events` (après un redémarrage).
+ * Session totals, kept up to date event by event: when batches are written (the end of
+ * the session has nothing left to read), or by reading the `events` table again (after a restart).
  */
 export class Aggregate {
   readonly activity = new Map<string, Activity>();
   readonly byKind: Record<string, number> = {};
   readonly types = new Map<string, { dir: string; ev: string; n: number; bytes: number; deliveries: number; delivered_bytes: number }>();
-  /** octets reçus directement (out) par client */
+  /** bytes received directly (out) per client */
   readonly direct = new Map<string, { sid: string; agent: string; ns: string; n: number; bytes: number; big: number; types: Map<string, number> }>();
   readonly disconnects: Record<string, number> = {};
   wireN = 0;
@@ -213,7 +213,7 @@ export class Aggregate {
     }
     switch (row.kind) {
       case "in": case "out": case "bcast": {
-        const ev = row.ev ?? "(sans nom)";
+        const ev = row.ev ?? "(unnamed)";
         const tk = `${row.kind}\u0000${ev}`;
         let ty = this.types.get(tk);
         if (!ty) this.types.set(tk, ty = { dir: row.kind, ev, n: 0, bytes: 0, deliveries: 0, delivered_bytes: 0 });
@@ -247,7 +247,7 @@ export class Aggregate {
     }
   }
 
-  /** Relit la table `events` d'une session (lignes en tableaux : 3 à 4 fois plus rapide que des objets). */
+  /** Reads a session's `events` table again (rows as arrays: 3 to 4 times faster than objects). */
   static scan(db: DatabaseSync, sessionId: number): Aggregate {
     const agg = new Aggregate();
     const scan = db.prepare("SELECT id, t, agent, kind, ns, sid, ev, bytes, recipients, wait_ms, unsent, reason, trigger_source FROM events WHERE session_id = ?");
@@ -259,8 +259,8 @@ export class Aggregate {
 }
 
 /**
- * Calcule appartenances, joueurs et résumé d'une session. Avec `agg` (totaux tenus pendant
- * l'enregistrement), sans relire les événements. Renvoie le résumé.
+ * Computes memberships, players and the summary of a session. With `agg` (totals kept during
+ * the recording), without reading the events again. Returns the summary.
  */
 export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregate = Aggregate.scan(db, sessionId)): Record<string, unknown> {
   const s = db.prepare("SELECT id, name, kind, origin, reason, started_at, ended_at, events FROM sessions WHERE id = ?").get(sessionId) as {
@@ -286,7 +286,7 @@ export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregat
     main_type: [...d.types.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
   }));
 
-  // Joueurs toujours connectés mais sortis de tous leurs groupes (ils ne reçoivent plus les diffusions).
+  // Players still connected but out of all their groups (they no longer receive broadcasts).
   const byClient = new Map<string, Membership[]>();
   for (const m of memberships) {
     const k = key(m.agent, m.ns, m.sid);
@@ -319,34 +319,34 @@ export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregat
   const watchBatches = agents.reduce((a, r) => a + r.watch_batches, 0);
 
   const notes: string[] = [];
-  if (triggers.length) notes.push(`${triggers.length} déclenchement(s), le premier à ${triggers[0].time} : ${triggers[0].source} — ${triggers[0].reason}`);
+  if (triggers.length) notes.push(`${triggers.length} trigger(s), the first at ${triggers[0].time}: ${triggers[0].source} — ${triggers[0].reason}`);
   for (const a of silent) {
     const fatal = triggers.some((t) => (t.source === "error" || t.source === "rejection") && Date.parse(t.time!) <= a.last_t + 1000);
-    notes.push(`le module ${a.agent} n'envoie plus rien après ${iso(a.last_t)}, ${Math.round((s.ended_at! - a.last_t) / 1000)} s avant la fin de la session${fatal ? " : le processus du jeu s'est probablement arrêté sur l'erreur" : " : processus du jeu arrêté, ou réseau coupé"}`);
+    notes.push(`module ${a.agent} sends nothing after ${iso(a.last_t)}, ${Math.round((s.ended_at! - a.last_t) / 1000)} s before the end of the session${fatal ? ": the game process probably stopped on the error" : ": game process stopped, or network cut"}`);
   }
-  for (const g of groupless.slice(0, 10)) notes.push(`${g.label ?? g.sid} est toujours connecté mais n'est plus dans aucun groupe depuis ${g.since} (sorti de ${g.last_group}) : il ne reçoit plus les diffusions`);
-  if (groupless.length > 10) notes.push(`${groupless.length - 10} autre(s) joueur(s) sans groupe`);
+  for (const g of groupless.slice(0, 10)) notes.push(`${g.label ?? g.sid} is still connected but no longer in any group since ${g.since} (left ${g.last_group}): it no longer receives broadcasts`);
+  if (groupless.length > 10) notes.push(`${groupless.length - 10} more player(s) without a group`);
   const heavy = recipients[0];
   if (heavy && heavy.share_of_delivered_bytes >= 25 && clientCount > 2) {
-    notes.push(`${heavy.label ?? heavy.sid} reçoit à lui seul ${heavy.share_of_delivered_bytes} % des octets livrés (${heavy.messages} envois directs, surtout « ${heavy.main_type} »${heavy.big_messages ? `, dont ${heavy.big_messages} de plus de 100 Ko` : ""})`);
+    notes.push(`${heavy.label ?? heavy.sid} alone receives ${heavy.share_of_delivered_bytes}% of delivered bytes (${heavy.messages} direct sends, mostly "${heavy.main_type}"${heavy.big_messages ? `, including ${heavy.big_messages} over 100 KB` : ""})`);
   }
-  if (unsentN) notes.push(`${unsentN} paquet(s) jamais écrits sur le réseau, chez ${unsentClients} client(s) parti(s) : client qui ne lisait plus (une écriture bloquée jusqu'au départ n'apparaît pas comme « wire »)`);
-  if (wireN) notes.push(`${wireN} écriture(s) sur le réseau retardée(s), jusqu'à ${Math.round(wireMax ?? 0)} ms (client le plus touché : ${wireWorst})`);
-  if (dropped) notes.push(`${dropped} événement(s) perdus par le module : le détail est incomplet`);
-  if (watchBatches) notes.push(`${watchBatches} lot(s) en veille : périodes sans détail par message (compteurs seulement)`);
-  if (shed.length) notes.push(`plafond de coût atteint : ${[...new Set(shed)].join(", ")} coupé(s) par moments`);
-  if (big) notes.push(`${big} message(s) de plus de 100 Ko${large ? `, dont ${large} de plus de 512 Kio (seuil de déclenchement du module)` : ""}`);
-  if (snapshots === 0 && unknownMembership > 0) notes.push("aucun instantané : les groupes des joueurs ne sont connus que par leurs entrées et sorties vues");
-  else if (unknownMembership > 0) notes.push(`${unknownMembership} joueur(s) dont les groupes sont inconnus`);
-  if (overlaps.length) notes.push(`recouvre la session ${overlaps.map((o) => `${o.id} (${o.kind})`).join(", ")} : une partie des événements y est aussi`);
+  if (unsentN) notes.push(`${unsentN} packet(s) never written to the network, for ${unsentClients} departed client(s): client no longer reading (a write blocked until departure does not show up as "wire")`);
+  if (wireN) notes.push(`${wireN} delayed network write(s), up to ${Math.round(wireMax ?? 0)} ms (most affected client: ${wireWorst})`);
+  if (dropped) notes.push(`${dropped} event(s) lost by the module: detail is incomplete`);
+  if (watchBatches) notes.push(`${watchBatches} idle batch(es): periods without per-message detail (counters only)`);
+  if (shed.length) notes.push(`cost ceiling reached: ${[...new Set(shed)].join(", ")} cut at times`);
+  if (big) notes.push(`${big} message(s) over 100 KB${large ? `, including ${large} over 512 KiB (the module's trigger threshold)` : ""}`);
+  if (snapshots === 0 && unknownMembership > 0) notes.push("no snapshot: players' groups are only known from the joins and leaves seen");
+  else if (unknownMembership > 0) notes.push(`${unknownMembership} player(s) with unknown groups`);
+  if (overlaps.length) notes.push(`overlaps session ${overlaps.map((o) => `${o.id} (${o.kind})`).join(", ")}: some of the events are there too`);
 
   const top = typeList[0];
   const headline = [
-    `${Math.round(durationS)} s`, `${clientCount} joueur(s)`, `${groups} groupe(s)`, `${s.events} événements`,
-    top ? `type le plus lourd : ${top.dir} ${top.ev}` : null,
-    triggers.length ? `déclenché : ${triggers[0].reason}` : null,
-    groupless.length ? `${groupless.length} joueur(s) sans groupe` : null,
-    unsentN ? `${unsentN} paquet(s) jamais écrits` : null,
+    `${Math.round(durationS)} s`, `${clientCount} player(s)`, `${groups} group(s)`, `${s.events} events`,
+    top ? `heaviest type: ${top.dir} ${top.ev}` : null,
+    triggers.length ? `triggered: ${triggers[0].reason}` : null,
+    groupless.length ? `${groupless.length} player(s) without a group` : null,
+    unsentN ? `${unsentN} packet(s) never written` : null,
   ].filter(Boolean).join(" · ");
 
   return {
@@ -382,7 +382,7 @@ export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregat
 
 const round = (x: number) => Math.round(x * 10) / 10;
 
-/** Résumé en Markdown, à coller dans une conversation. */
+/** Markdown summary, to paste into a conversation. */
 export function summaryMarkdown(sum: Record<string, unknown>): string {
   const s = sum.session as Record<string, unknown>;
   const a = sum.anomalies as Record<string, unknown>;
@@ -390,28 +390,28 @@ export function summaryMarkdown(sum: Record<string, unknown>): string {
   lines.push(`# Session Sockpit ${s.id}${s.name ? ` — ${s.name}` : ""}`);
   lines.push("");
   lines.push(`- ${s.kind} (${s.origin})${s.reason ? `, raison : ${s.reason}` : ""}`);
-  lines.push(`- du ${s.started} au ${s.ended ?? "(en cours)"} (UTC), ${s.duration_s} s`);
+  lines.push(`- from ${s.started} to ${s.ended ?? "(in progress)"} (UTC), ${s.duration_s} s`);
   lines.push(`- ${sum.headline}`);
   lines.push("");
   const notes = sum.notes as string[];
   if (notes.length) {
-    lines.push("## À noter", "", ...notes.map((n) => `- ${n}`), "");
+    lines.push("## Notes", "", ...notes.map((n) => `- ${n}`), "");
   }
-  lines.push("## Types les plus lourds (octets livrés)", "", "| sens | type | messages | octets | livraisons | octets livrés |", "| --- | --- | --- | --- | --- | --- |");
+  lines.push("## Heaviest types (delivered bytes)", "", "| direction | type | messages | bytes | deliveries | delivered bytes |", "| --- | --- | --- | --- | --- | --- |");
   for (const t of sum.top_types as { dir: string; ev: string; n: number; bytes: number; deliveries: number; delivered_bytes: number }[]) {
     lines.push(`| ${t.dir} | ${t.ev} | ${t.n} | ${t.bytes} | ${t.deliveries} | ${t.delivered_bytes} |`);
   }
-  lines.push("", "## Plus gros émetteurs", "", "| client | nom | messages | octets |", "| --- | --- | --- | --- |");
+  lines.push("", "## Top senders", "", "| client | name | messages | bytes |", "| --- | --- | --- | --- |");
   for (const t of sum.top_senders as { sid: string; label: string | null; messages: number; bytes: number }[]) {
     lines.push(`| ${t.sid} | ${t.label ?? ""} | ${t.messages} | ${t.bytes} |`);
   }
-  lines.push("", "## Plus gros destinataires (envois directs)", "", "| client | nom | envois | octets | part des octets livrés | type principal |", "| --- | --- | --- | --- | --- | --- |");
+  lines.push("", "## Top recipients (direct sends)", "", "| client | name | sends | bytes | share of delivered bytes | main type |", "| --- | --- | --- | --- | --- | --- |");
   for (const t of (sum.top_direct_recipients ?? []) as { sid: string; label: string | null; messages: number; bytes: number; share_of_delivered_bytes: number; main_type: string | null }[]) {
     lines.push(`| ${t.sid} | ${t.label ?? ""} | ${t.messages} | ${t.bytes} | ${t.share_of_delivered_bytes} % | ${t.main_type ?? ""} |`);
   }
   const triggers = sum.triggers as { time: string; source: string; reason: string }[];
   if (triggers.length) {
-    lines.push("", "## Déclenchements", "", ...triggers.map((t) => `- ${t.time} — ${t.source} : ${t.reason}`));
+    lines.push("", "## Triggers", "", ...triggers.map((t) => `- ${t.time} — ${t.source}: ${t.reason}`));
   }
   lines.push("", "## Anomalies", "", "```json", JSON.stringify(a, null, 2), "```", "");
   return lines.join("\n");

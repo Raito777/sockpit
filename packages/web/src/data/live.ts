@@ -1,6 +1,6 @@
 /**
- * Messages du collecteur vers la page (WebSocket `/live`) : même forme que
- * packages/collector/src/live.ts (le collecteur ne transforme pas les lots du module).
+ * Messages from the collector to the page (WebSocket `/live`): same shape as
+ * packages/collector/src/live.ts (the collector does not transform the module's batches).
  */
 
 import type { AgentInfo, Batch, Counters } from "@sockpit/protocol";
@@ -16,13 +16,13 @@ export interface AgentSummary {
   lastCounters?: Counters;
 }
 
-/** Session enregistrée par le collecteur (packages/collector/src/sessions.ts). */
+/** Session recorded by the collector (packages/collector/src/sessions.ts). */
 export interface SessionInfo {
   id: number;
   name: string;
-  /** "freeze" : boîte noire figée ; "manual" : enregistrée jusqu'à l'arrêt ; "trigger" : autour d'un déclenchement */
+  /** "freeze": frozen black box; "manual": recorded until stopped; "trigger": around a trigger */
   kind: "freeze" | "manual" | "trigger";
-  /** qui l'a lancée : la page ou l'API, le module (déclenchement), une IA (MCP) */
+  /** who started it: the page or the API, the module (trigger), an AI (MCP) */
   origin?: "user" | "trigger" | "mcp";
   reason: string | null;
   startedAt: number;
@@ -30,17 +30,17 @@ export interface SessionInfo {
   until: number | null;
   batches: number;
   events: number;
-  /** false : session d'une version précédente, encore en cours de conversion */
+  /** false: session from a previous version, still being converted */
   indexed?: boolean;
-  /** place occupée dans le fichier (octets), estimée au prorata des événements */
+  /** space taken in the file (bytes), estimated in proportion to events */
   bytes?: number;
 }
 
-/** Taille du fichier des sessions (packages/collector/src/sessions.ts). */
+/** Size of the sessions file (packages/collector/src/sessions.ts). */
 export interface StorageInfo {
-  /** fichier SQLite et son journal, en octets */
+  /** SQLite file and its journal, in bytes */
   fileBytes: number;
-  /** place libre (sessions supprimées), réutilisée par les suivantes */
+  /** free space (deleted sessions), reused by the next ones */
   freeBytes: number;
 }
 

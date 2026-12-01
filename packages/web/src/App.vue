@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * Page de Sockpit : la frise pilote la console, la carte et le détail.
- * Direct : le curseur suit la fin ; un clic sur la frise ou sur un message met en pause.
- * Source : le collecteur s'il répond (page servie par lui, ou `npm run dev` avec le collecteur
- * lancé) ; sinon le faux jeu. `?fake` force le faux jeu.
+ * Sockpit page: the timeline drives the console, the map and the detail panel.
+ * Live: the cursor follows the end; a click on the timeline or on a message pauses.
+ * Source: the collector if it answers (page served by it, or `npm run dev` with the collector
+ * running); otherwise the fake game. `?fake` forces the fake game.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import TimelineChart from "./components/TimelineChart.vue";
@@ -22,14 +22,14 @@ const SCENARIOS = { small: SMALL, large: LARGE, lobby: LOBBY };
 const start = () => s.startFake(SCENARIOS[which.value]);
 
 const liveUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`;
-/** Le collecteur demande-t-il un mot de passe ? (bouton « Se déconnecter ») */
+/** Does the collector require a password? ("Log out" button) */
 const authRequired = ref(false);
 
 const onVisibility = () => s.setHidden(document.visibilityState === "hidden");
 
 onMounted(async () => {
   document.addEventListener("visibilitychange", onVisibility);
-  // Le collecteur répond-il ? (page servie par lui, ou relayée par Vite en développement)
+  // Does the collector answer? (page served by it, or proxied by Vite in development)
   const auth = new URLSearchParams(location.search).has("fake") ? undefined : await s.authState();
   if (!auth) return start();
   authRequired.value = auth.required;
@@ -43,12 +43,12 @@ onBeforeUnmount(() => {
 });
 
 const sourceLabel = computed(() => ({
-  fake: "fausses données",
-  live: "collecteur",
-  offline: "collecteur injoignable…",
-  idle: "direct en pause (onglet caché)",
-  session: "session enregistrée",
-  locked: "connexion requise",
+  fake: "fake data",
+  live: "collector",
+  offline: "collector unreachable…",
+  idle: "live paused (hidden tab)",
+  session: "recorded session",
+  locked: "login required",
 })[s.source.value]);
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -62,8 +62,8 @@ const perSecond = computed(() => {
   return Math.round(c.types.reduce((n, t) => n + t.n, 0) / Math.max(1, (c.to - c.from) / 1000));
 });
 
-/** Nombre à la française (virgule décimale, espace des milliers). */
-const fr = (n: number, digits = 0) => n.toLocaleString("fr-FR", { maximumFractionDigits: digits });
+/** Number formatted in English (decimal point, comma thousands separator). */
+const num = (n: number, digits = 0) => n.toLocaleString("en-US", { maximumFractionDigits: digits });
 
 function toggleKind(k: (typeof KINDS)[number]) {
   if (s.filter.kinds.has(k)) s.filter.kinds.delete(k);
@@ -77,30 +77,30 @@ function toggleKind(k: (typeof KINDS)[number]) {
     <header>
       <h1>Sockpit</h1>
       <span class="tag" :class="s.source.value">{{ sourceLabel }}</span>
-      <label v-if="s.source.value === 'fake'">Scénario
+      <label v-if="s.source.value === 'fake'">Scenario
         <select v-model="which" @change="start">
-          <option value="small">20 joueurs, 4 groupes</option>
-          <option value="large">1 000 joueurs, 100 groupes</option>
-          <option value="lobby">50 joueurs, salon commun + rooms privées</option>
+          <option value="small">20 players, 4 groups</option>
+          <option value="large">1,000 players, 100 groups</option>
+          <option value="lobby">50 players, shared lobby + private rooms</option>
         </select>
       </label>
       <button v-if="s.live.value" @click="s.pause">⏸ Pause</button>
-      <button v-else class="live" @click="s.goLive">● Revenir au direct</button>
+      <button v-else class="live" @click="s.goLive">● Back to live</button>
       <template v-if="!s.live.value">
-        <button v-if="!s.playing.value" @click="s.play">▶ Lire</button>
-        <button v-else @click="s.stopPlay">⏸ Arrêter la lecture</button>
-        <select v-model.number="s.speed.value" aria-label="Vitesse de lecture">
-          <option v-for="v in SPEEDS" :key="v" :value="v">× {{ fr(v, 2) }}</option>
+        <button v-if="!s.playing.value" @click="s.play">▶ Play</button>
+        <button v-else @click="s.stopPlay">⏸ Stop playback</button>
+        <select v-model.number="s.speed.value" aria-label="Playback speed">
+          <option v-for="v in SPEEDS" :key="v" :value="v">× {{ num(v, 2) }}</option>
         </select>
       </template>
-      <button v-if="s.source.value !== 'session'" @click="s.trigger()">Déclencher un enregistrement</button>
-      <span v-if="s.skipped.value" class="stats warn">{{ fr(s.skipped.value) }} lots non reçus (page trop lente)</span>
+      <button v-if="s.source.value !== 'session'" @click="s.trigger()">Trigger a recording</button>
+      <span v-if="s.skipped.value" class="stats warn">{{ num(s.skipped.value) }} batches not received (page too slow)</span>
       <span class="stats" v-if="counters">
-        {{ fr(counters.players) }} joueurs · {{ fr(counters.groups) }} groupes · {{ fr(perSecond) }} messages/s
-        <template v-if="counters.load"> · module {{ fr(counters.load.cpu, 2) }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
+        {{ num(counters.players) }} players · {{ num(counters.groups) }} groups · {{ num(perSecond) }} messages/s
+        <template v-if="counters.load"> · agent {{ num(counters.load.cpu, 2) }}%<template v-if="counters.load.shed"> (cut: {{ counters.load.shed.join(", ") }})</template></template>
       </span>
-      <button v-if="authRequired" @click="s.logout()">Se déconnecter</button>
-      <span class="where">{{ s.live.value ? "direct" : `${s.playing.value ? `lecture × ${fr(s.speed.value, 2)}` : "pause"} à ${clock(s.cursor.value ?? 0)}` }}</span>
+      <button v-if="authRequired" @click="s.logout()">Log out</button>
+      <span class="where">{{ s.live.value ? "live" : `${s.playing.value ? `playing × ${num(s.speed.value, 2)}` : "paused"} at ${clock(s.cursor.value ?? 0)}` }}</span>
     </header>
 
     <SessionBar
@@ -124,10 +124,10 @@ function toggleKind(k: (typeof KINDS)[number]) {
           <input type="checkbox" :checked="s.filter.kinds.has(k)" @change="toggleKind(k)" /> {{ KIND_LABELS[k] }}
         </label>
       </span>
-      <input v-model="s.filter.client" placeholder="client (id ou nom)" aria-label="Filtrer par client" />
-      <input v-model="s.filter.group" placeholder="groupe" aria-label="Filtrer par groupe" />
-      <input v-model="s.filter.name" placeholder="nom d'événement" aria-label="Filtrer par nom" />
-      <span class="count">{{ fr(s.filtered.value.length) }} messages</span>
+      <input v-model="s.filter.client" placeholder="client (id or name)" aria-label="Filter by client" />
+      <input v-model="s.filter.group" placeholder="group" aria-label="Filter by group" />
+      <input v-model="s.filter.name" placeholder="event name" aria-label="Filter by name" />
+      <span class="count">{{ num(s.filtered.value.length) }} messages</span>
     </div>
 
     <main>

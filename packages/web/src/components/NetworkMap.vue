@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * Carte en Canvas 2D : serveur au centre, groupes en grappes, clients en points. Un client de
- * plusieurs groupes est relié à chacune de ses grappes (ou placé entre elles) : deux joueurs qui
- * partagent un groupe y sont reliés. Chaque message est une particule qui va de l'émetteur au
- * destinataire. La carte suit le curseur de la frise : en relecture, elle montre qui était dans
- * quel groupe à cet instant, et ses particules ralentissent ou accélèrent avec la lecture.
- * Animée (requestAnimationFrame) en direct et pendant la lecture ; figée en pause.
+ * Canvas 2D map: server in the center, groups as clusters, clients as dots. A client in
+ * several groups is linked to each of its clusters (or placed between them): two players who
+ * share a group are linked there. Each message is a particle travelling from the sender to the
+ * recipient. The map follows the timeline cursor: in replay, it shows who was in
+ * which group at that moment, and its particles slow down or speed up with playback.
+ * Animated (requestAnimationFrame) when live and during playback; frozen when paused.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ObsEvent } from "@sockpit/protocol";
@@ -33,11 +33,11 @@ let layoutAt = 0;
 let size = { w: 300, h: 300 };
 let resize: ResizeObserver | undefined;
 let raf = 0;
-/** décalage entre l'horloge du jeu et celle de la page, en direct (absorbe le retard des lots) */
+/** offset between the game's clock and the page's, when live (absorbs batch delay) */
 let liveDelay: number | undefined;
-/** pour la lecture : heure du curseur et moment où il a bougé (interpolation entre deux pas) */
+/** for playback: cursor time and when it moved (interpolation between two steps) */
 let cursorAt = { t: 0, wall: 0 };
-/** survol : un client ou une grappe */
+/** hover: a client or a cluster */
 let hover: { kind: "client"; sid: string } | { kind: "group"; group: string } | null = null;
 let mouse = { x: 0, y: 0 };
 
@@ -52,7 +52,7 @@ const PULSE: Record<string, string> = { wire: "#e03131", connect: "#2f9e44", dis
 
 const animating = () => props.live || props.playing;
 
-/** Heure affichée : en direct un peu derrière le dernier lot ; en lecture, entre deux pas du curseur. */
+/** Displayed time: live, slightly behind the last batch; in playback, between two cursor steps. */
 function displayTime(): number {
   const events = props.recording.events;
   const lastT = events.length ? events[events.length - 1].t : 0;
@@ -62,7 +62,7 @@ function displayTime(): number {
   return t;
 }
 
-/** Disposition pour l'instant `T` : refaite quand les groupes changent, au plus 5 fois par seconde en mouvement. */
+/** Layout for time `T`: redone when groups change, at most 5 times per second while moving. */
 function layoutFor(T: number): MapLayout {
   const now = performance.now();
   if (L && animating() && now - layoutAt < 200) return L;
@@ -103,7 +103,7 @@ function draw() {
   const accent = style.getPropertyValue("--accent").trim() || "#1c7ed6";
   const dot = Math.max(1.5, Math.min(4, side / 160));
 
-  // Ce que le survol met en avant : groupes, clients et liens concernés.
+  // What hover highlights: groups, clients and links involved.
   const hotGroups = new Set<string>();
   const hotClients = new Set<string>();
   if (hover?.kind === "group") {
@@ -112,7 +112,7 @@ function draw() {
   } else if (hover?.kind === "client") {
     const sid = hover.sid;
     hotClients.add(sid);
-    // Ses grappes seulement : un groupe de fond mettrait tout le monde en avant.
+    // Its clusters only: a background group would highlight everyone.
     const gs = M.multi.get(sid) ?? [...M.members].filter(([g, m]) => M.groups.has(g) && m.includes(sid)).map(([g]) => g);
     for (const g of gs) {
       hotGroups.add(g);
@@ -120,7 +120,7 @@ function draw() {
     }
   }
 
-  // Grappes.
+  // Clusters.
   ctx.lineWidth = 1;
   for (const [g, c] of M.groups) {
     const hot = hotGroups.has(g);
@@ -130,7 +130,7 @@ function draw() {
     if (hot) { ctx.globalAlpha = 0.08; ctx.fillStyle = accent; ctx.fill(); }
   }
   ctx.globalAlpha = 1;
-  // Groupes de fond (presque tout le monde) : un anneau autour de la carte, avec leur effectif.
+  // Background groups (almost everyone): a ring around the map, with their size.
   ctx.font = "10px system-ui, sans-serif";
   for (const [g, c] of M.backgrounds) {
     const hot = hotGroups.has(g);
@@ -140,10 +140,10 @@ function draw() {
     ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), c.r * side, 0, Math.PI * 2); ctx.stroke();
     ctx.globalAlpha = 1;
     ctx.fillStyle = muted;
-    ctx.fillText(`${short(g)} · ${c.size} membres (fond)`, X(c.x) + 6, Y(c.y - c.r) + 12 + [...M.backgrounds.keys()].indexOf(g) * 12);
+    ctx.fillText(`${short(g)} · ${c.size} members (background)`, X(c.x) + 6, Y(c.y - c.r) + 12 + [...M.backgrounds.keys()].indexOf(g) * 12);
   }
   ctx.lineWidth = 1;
-  // Nombre de membres au centre de chaque grappe (lisible jusqu'à une trentaine de groupes).
+  // Member count at the center of each cluster (readable up to about thirty groups).
   if (M.groups.size <= 30 && side > 200) {
     ctx.font = "10px system-ui, sans-serif";
     ctx.textAlign = "center";
@@ -154,7 +154,7 @@ function draw() {
     ctx.textBaseline = "alphabetic";
   }
 
-  // Liens d'appartenance : un client de plusieurs groupes → chacune de ses autres grappes.
+  // Membership links: a client in several groups → each of its other clusters.
   if (M.links.length) {
     ctx.lineWidth = 1;
     ctx.strokeStyle = muted;
@@ -181,7 +181,7 @@ function draw() {
     ctx.globalAlpha = 1;
   }
 
-  // Clients : un seul chemin par couleur. Clients de plusieurs groupes cerclés.
+  // Clients: a single path per color. Clients in several groups are circled.
   ctx.fillStyle = text;
   ctx.globalAlpha = hotClients.size ? 0.35 : 1;
   ctx.beginPath();
@@ -207,18 +207,18 @@ function draw() {
   ctx.beginPath();
   for (const sid of slow) { const p = M.clients.get(sid); if (p) { ctx.moveTo(X(p.x) + dot * 1.6, Y(p.y)); ctx.arc(X(p.x), Y(p.y), dot * 1.6, 0, Math.PI * 2); } }
   ctx.fill();
-  // Serveur.
+  // Server.
   ctx.fillStyle = "#1c7ed6";
   ctx.beginPath(); ctx.arc(X(0.5), Y(0.5), dot * 3, 0, Math.PI * 2); ctx.fill();
 
-  // Particules : une traînée par message en vol (une par destinataire pour une diffusion).
+  // Particles: a trail per message in flight (one per recipient for a broadcast).
   const P = particles(events, T, M, { grouped: groupedMode.value });
-  // Hystérésis : regroupé au-delà du seuil, une particule par destinataire bien en dessous.
+  // Hysteresis: grouped above the threshold, one particle per recipient well below it.
   if (!groupedMode.value && P.load > PARTICLE_BUDGET) groupedMode.value = true;
   else if (groupedMode.value && P.load < PARTICLE_BUDGET * 0.6) groupedMode.value = false;
   particleCount.value = P.count;
-  // Traînée discrète, tête bien visible ; une particule qui représente une grappe entière est
-  // un peu plus grosse (taille plafonnée, sinon 1 000 joueurs donnent une gerbe illisible).
+  // Subtle trail, clearly visible head; a particle standing for a whole cluster is
+  // a bit bigger (capped size, otherwise 1,000 players make an unreadable spray).
   ctx.lineCap = "round";
   const head = Math.max(1.6, Math.min(3, side / 220));
   for (const kind of Object.keys(P.streaks) as ParticleKind[]) {
@@ -243,7 +243,7 @@ function draw() {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  // Anneaux : écriture retardée, connexion, départ, déclenchement.
+  // Rings: delayed write, connection, disconnection, trigger.
   ctx.lineWidth = 1.5;
   for (const p of P.pulses) {
     ctx.strokeStyle = PULSE[p.kind];
@@ -253,7 +253,7 @@ function draw() {
   }
   ctx.globalAlpha = 1;
 
-  // Message sélectionné : son chemin et ses destinataires, bien visibles.
+  // Selected message: its path and recipients, clearly visible.
   const hl = props.selected ? highlight(props.selected, M) : undefined;
   if (hl) {
     ctx.strokeStyle = accent;
@@ -266,7 +266,7 @@ function draw() {
     for (const p of hl.points) { ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), dot * 2.2, 0, Math.PI * 2); ctx.fill(); }
   }
 
-  // Infobulle du survol (texte venu du jeu : fillText, jamais de HTML).
+  // Hover tooltip (text from the game: fillText, never HTML).
   const tip = tooltip(M);
   if (tip.length) {
     ctx.font = "12px system-ui, sans-serif";
@@ -292,7 +292,7 @@ function draw() {
 const short = (g: string) => (g.length > 16 ? `${g.slice(0, 15)}…` : g);
 
 function tooltip(M: MapLayout): string[] {
-  // Survol d'un joueur parti ou d'un groupe disparu (autre instant, autre enregistrement) : oublié.
+  // Hovering a player who left or a group that disappeared (other time, other recording): forgotten.
   if (hover && (hover.kind === "client" ? !M.clients.has(hover.sid) : !M.groups.has(hover.group) && !M.backgrounds.has(hover.group))) hover = null;
   if (!hover) return [];
   if (hover.kind === "group") {
@@ -300,9 +300,9 @@ function tooltip(M: MapLayout): string[] {
     const shared = members.filter((sid) => M.multi.has(sid)).length;
     const bg = M.backgrounds.has(hover.group);
     return [
-      `groupe ${short(hover.group)}${bg ? " (fond : presque tous les joueurs)" : ""}`,
-      `${members.length} membre${members.length > 1 ? "s" : ""}`,
-      ...(shared && !bg ? [`dont ${shared} aussi dans d'autres groupes`] : []),
+      `group ${short(hover.group)}${bg ? " (background: almost every player)" : ""}`,
+      `${members.length} member${members.length > 1 ? "s" : ""}`,
+      ...(shared && !bg ? [`${shared} also in other groups`] : []),
     ];
   }
   const sid = hover.sid;
@@ -314,14 +314,14 @@ function tooltip(M: MapLayout): string[] {
   const bgs = gs.filter((g) => M.backgrounds.has(g));
   return [
     c?.label ? `${c.label} (${sid.slice(0, 8)}…)` : sid,
-    ...(clusters.length ? [`groupe${clusters.length > 1 ? "s" : ""} : ${list(clusters)}`] : []),
-    ...(bgs.length ? [`fond : ${list(bgs)}`] : []),
-    ...(inbox.length ? [`room privée : ${list(inbox)}`] : []),
-    ...(gs.length ? [] : ["sans groupe"]),
+    ...(clusters.length ? [`group${clusters.length > 1 ? "s" : ""}: ${list(clusters)}`] : []),
+    ...(bgs.length ? [`background: ${list(bgs)}`] : []),
+    ...(inbox.length ? [`private room: ${list(inbox)}`] : []),
+    ...(gs.length ? [] : ["no group"]),
   ];
 }
 
-/** Ce qui est sous la souris : un client (à 8 px près), sinon une grappe. */
+/** What is under the mouse: a client (within 8 px), otherwise a cluster. */
 function hit(ev: MouseEvent): typeof hover {
   if (!L || !canvas.value) return null;
   const rect = canvas.value.getBoundingClientRect();
@@ -336,7 +336,7 @@ function hit(ev: MouseEvent): typeof hover {
   }
   if (best) return { kind: "client", sid: best };
   for (const [g, c] of L.groups) if ((c.x - x) ** 2 + (c.y - y) ** 2 <= c.r * c.r) return { kind: "group", group: g };
-  // Anneau d'un groupe de fond, à quelques pixels près.
+  // Background group ring, within a few pixels.
   const d = Math.hypot(x - 0.5, y - 0.5);
   for (const [g, c] of L.backgrounds) if (Math.abs(d - c.r) <= 5 / side) return { kind: "group", group: g };
   return null;
@@ -363,7 +363,7 @@ function onLeave() {
   redraw();
 }
 
-/** Boucle d'animation : en direct et pendant la lecture ; sinon un dessin par changement. */
+/** Animation loop: live and during playback; otherwise one draw per change. */
 function frame() {
   raf = 0;
   draw();
@@ -385,7 +385,7 @@ onMounted(() => {
   redraw();
 });
 watch(() => props.version, () => {
-  // En direct : l'heure affichée suit l'arrivée des lots, avec une petite marge.
+  // Live: the displayed time follows batch arrival, with a small margin.
   const events = props.recording.events;
   if (!events.length) return;
   const lag = Date.now() - events[events.length - 1].t + 150;
@@ -404,21 +404,21 @@ onBeforeUnmount(() => {
 defineExpose({ drawMs, particleCount });
 
 const legend = computed(() => [
-  { color: COLORS.in, label: "reçu (joueur → serveur)" },
-  { color: COLORS.out, label: "envoi direct" },
-  { color: COLORS.bcast, label: "diffusion" },
-  { color: COLORS.join, label: "entrée / sortie de groupe" },
-  { color: "#e03131", label: "écriture retardée" },
+  { color: COLORS.in, label: "received (player → server)" },
+  { color: COLORS.out, label: "direct send" },
+  { color: COLORS.bcast, label: "broadcast" },
+  { color: COLORS.join, label: "group join / leave" },
+  { color: "#e03131", label: "delayed write" },
 ]);
 </script>
 
 <template>
   <div class="map">
-    <div class="area"><canvas ref="canvas" aria-label="Carte : serveur au centre, groupes en grappes, joueurs en points, messages en particules" @click="onClick" @mousemove="onMove" @mouseleave="onLeave" /></div>
+    <div class="area"><canvas ref="canvas" aria-label="Map: server in the center, groups as clusters, players as dots, messages as particles" @click="onClick" @mousemove="onMove" @mouseleave="onLeave" /></div>
     <ul class="legend">
       <li v-for="l in legend" :key="l.label"><i :style="{ background: l.color }" />{{ l.label }}</li>
-      <li><i class="link" />autre groupe du joueur</li>
-      <li class="perf">{{ particleCount }} particules{{ groupedMode ? " (regroupées par groupe)" : "" }} · dessin {{ drawMs }} ms</li>
+      <li><i class="link" />player's other group</li>
+      <li class="perf">{{ particleCount }} particles{{ groupedMode ? " (grouped by group)" : "" }} · draw {{ drawMs }} ms</li>
     </ul>
   </div>
 </template>

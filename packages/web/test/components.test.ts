@@ -8,7 +8,7 @@ import { Recording } from "../src/data/recording.js";
 
 vi.mock("uplot", () => ({ default: vi.fn() }));
 
-// happy-dom ne fait pas de mise en page : la liste virtualisée mesure une zone de 800 × 600.
+// happy-dom does no layout: the virtualized list measures an 800 × 600 area.
 for (const [prop, value] of [["offsetHeight", 600], ["offsetWidth", 800], ["clientHeight", 600], ["clientWidth", 800]] as const) {
   Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => value });
 }
@@ -17,7 +17,7 @@ const agent = { id: "a", host: "h", pid: 1, lib: "socket.io" };
 const hostile = '<img src=x onerror="alert(1)">';
 
 describe("console", () => {
-  test("noms venus des clients affichés comme du texte, jamais comme du HTML", async () => {
+  test("names from clients shown as text, never as HTML", async () => {
     const events: ObsEvent[] = [
       { k: "in", t: 1, ns: "/", sid: "A", ev: hostile, bytes: 3, id: 1 },
       { k: "connect", t: 2, ns: "/", sid: "B", label: "<b>Bob</b>" },
@@ -31,7 +31,7 @@ describe("console", () => {
     expect(w.text()).toContain("<b>Bob</b>");
   });
 
-  test("un clic sur un message le sélectionne", async () => {
+  test("clicking a message selects it", async () => {
     const events: ObsEvent[] = [{ k: "out", t: 1, ns: "/", sid: "A", ev: "pong", bytes: 3 }];
     const w = mount(EventConsole, { props: { events, version: 1, activeIndex: 0, selected: null, live: false } });
     await nextTick();
@@ -41,27 +41,27 @@ describe("console", () => {
   });
 });
 
-describe("détail", () => {
-  test("remonte à la cause et liste les effets", async () => {
+describe("detail", () => {
+  test("traces back to the cause and lists the effects", async () => {
     const rec = new Recording();
     const inbound: ObsEvent = { k: "in", t: 1, ns: "/", sid: "A", ev: "move", bytes: 3, id: 4 };
     const effect: ObsEvent = { k: "bcast", t: 2, ns: "/", from: "A", groups: ["g"], except: ["A"], ev: "state", bytes: 9, n: 5, cause: 4 };
     rec.ingest({ v: 1, agent, seq: 0, t: 0, mode: "detail", dropped: 0, events: [inbound, effect] });
 
     const w = mount(EventDetail, { props: { event: effect, recording: rec, version: 1 } });
-    expect(w.text()).toContain("destinataires");
+    expect(w.text()).toContain("recipients");
     expect(w.text()).toContain("5");
     await w.find("button.link").trigger("click");
     expect(w.emitted("select")![0]).toEqual([inbound]);
 
     await w.setProps({ event: inbound });
-    expect(w.text()).toContain("Effets (1)");
+    expect(w.text()).toContain("Effects (1)");
   });
 
-  test("sans cause : l'explique", () => {
+  test("without a cause: explains it", () => {
     const rec = new Recording();
     const tick: ObsEvent = { k: "bcast", t: 2, ns: "/", from: "server", groups: [], except: [], ev: "tick", bytes: 9, n: 5 };
     const w = mount(EventDetail, { props: { event: tick, recording: rec, version: 1 } });
-    expect(w.text()).toContain("Aucune");
+    expect(w.text()).toContain("None");
   });
 });

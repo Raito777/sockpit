@@ -1,22 +1,22 @@
 /**
- * Sockpit — branchement sans code : Node charge ce fichier avant le jeu, et il se branche tout seul
- * sur chaque serveur Socket.IO créé par le jeu.
+ * Sockpit — zero-code attach: Node loads this file before the game, and it attaches itself
+ * to every Socket.IO server the game creates.
  *
  *   NODE_OPTIONS="--import @sockpit/agent/register"  SOCKPIT_URL=http://127.0.0.1:4700/ingest  npm start
  *
- * Variables d'environnement :
- *   SOCKPIT_URL            adresse du collecteur. Absente : ce fichier ne fait rien.
- *   SOCKPIT_LABEL          chemin du nom lisible d'un joueur sur le socket, ex. data.name ou handshake.query.name
- *   SOCKPIT_NAMESPACES     "*" (défaut : tous) ou liste séparée par des virgules, ex. /,/admin
- *   SOCKPIT_TOKEN          jeton envoyé au collecteur (en-tête Authorization: Bearer …)
- *   SOCKPIT_ID             identifiant de ce serveur (défaut : nom de la machine:pid)
- *   SOCKPIT_MODE           "auto" (défaut : veille jusqu'à ce que le collecteur demande le détail) ou "detail"
- *   SOCKPIT_GROUP_NAMES    "clear" pour envoyer les noms des groupes (rooms) en clair (défaut : anonymisés)
- *   SOCKPIT_MAX_CPU        plafond de coût du module en % d'un cœur (défaut : 3) ; "off" = pas de plafond
- *   SOCKPIT_QUIET=1        pas de message au démarrage
+ * Environment variables:
+ *   SOCKPIT_URL            collector address. Unset: this file does nothing.
+ *   SOCKPIT_LABEL          path to a readable player name on the socket, e.g. data.name or handshake.query.name
+ *   SOCKPIT_NAMESPACES     "*" (default: all) or a comma-separated list, e.g. /,/admin
+ *   SOCKPIT_TOKEN          token sent to the collector (Authorization: Bearer … header)
+ *   SOCKPIT_ID             identifier of this server (default: hostname:pid)
+ *   SOCKPIT_MODE           "auto" (default: idle until the collector asks for detail) or "detail"
+ *   SOCKPIT_GROUP_NAMES    "clear" to send group (room) names in clear (default: anonymized)
+ *   SOCKPIT_MAX_CPU        cost ceiling of the module in % of one core (default: 3); "off" = no ceiling
+ *   SOCKPIT_QUIET=1        no startup message
  *
- * Fonctionne que le jeu utilise import ou require : dans les deux cas, Socket.IO est chargé par
- * le chargeur CommonJS de Node (Module._load), que ce fichier observe.
+ * Works whether the game uses import or require: in both cases, Socket.IO is loaded by
+ * Node's CommonJS loader (Module._load), which this file observes.
  */
 
 import Module from "node:module";
@@ -48,12 +48,12 @@ function install(collectorUrl: string) {
     try {
       patchSocketIo(exports);
     } catch {
-      /* ne jamais empêcher le jeu de charger ses modules */
+      /* never keep the game from loading its modules */
     }
     return exports;
   };
 
-  /** Reconnaît les exports de socket.io et intercepte la création des serveurs. */
+  /** Recognizes socket.io's exports and intercepts server creation. */
   function patchSocketIo(exports: any) {
     const Server = exports?.Server;
     if (typeof Server !== "function" || typeof exports.Namespace !== "function") return;
@@ -61,9 +61,9 @@ function install(collectorUrl: string) {
     if (typeof proto?.of !== "function" || patchedClasses.has(Server)) return;
     patchedClasses.add(Server);
 
-    // Chaque new Server() appelle of("/") pendant sa construction. On se branche juste après
-    // la construction (microtâche) : à ce moment, io est complet et le jeu n'a encore reçu
-    // aucune connexion. Un io.adapter(...) ajouté ensuite par le jeu est suivi par le module.
+    // Every new Server() calls of("/") during construction. We attach right after
+    // construction (microtask): at that point, io is complete and the game has not received
+    // any connection yet. An io.adapter(...) added later by the game is followed by the module.
     const originalOf = proto.of;
     proto.of = function (this: object, ...args: unknown[]) {
       const nsp = originalOf.apply(this, args);
@@ -79,8 +79,8 @@ function install(collectorUrl: string) {
   function attach(io: object) {
     try {
       if (isObserved(io)) {
-        // Le jeu appelle déjà observe(io) dans son code : on garde ce branchement-là.
-        if (env.SOCKPIT_QUIET !== "1") console.log("[sockpit] déjà branché par observe() dans le jeu");
+        // The game already calls observe(io) in its code: keep that attach.
+        if (env.SOCKPIT_QUIET !== "1") console.log("[sockpit] already attached by observe() in the game");
         return;
       }
       observe(io as { of(name: string): unknown }, options);
@@ -88,12 +88,12 @@ function install(collectorUrl: string) {
         console.log(`[sockpit] observation active → ${collectorUrl}`);
       }
     } catch (err) {
-      console.warn("[sockpit] branchement impossible, le jeu continue sans observation :", err);
+      console.warn("[sockpit] could not attach, the game keeps running without observation:", err);
     }
   }
 }
 
-/** "3" → plafond à 3 % d'un cœur ; "off" → pas de plafond ; absent ou illisible → défaut du module. */
+/** "3" → ceiling at 3% of one core; "off" → no ceiling; unset or unreadable → module default. */
 function parseBudget(value: string | undefined): Pick<ObserveOptions, "budget"> {
   if (!value) return {};
   if (value.trim() === "off") return { budget: false };
@@ -107,7 +107,7 @@ function parseNamespaces(value: string | undefined): ObserveOptions["namespaces"
   return list.length ? list : "*";
 }
 
-/** "data.name" → (socket) => socket.data?.name, converti en texte. */
+/** "data.name" → (socket) => socket.data?.name, converted to text. */
 function pathReader(path: string): NonNullable<ObserveOptions["label"]> {
   const keys = path.split(".").map((k) => k.trim()).filter(Boolean);
   return (socket) => {

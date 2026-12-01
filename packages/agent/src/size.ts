@@ -1,11 +1,11 @@
 /**
- * Estimation de la taille d'un message, sans le sérialiser.
- * Approximation de la taille JSON (chaînes comptées en caractères, binaires en octets).
+ * Estimates a message's size without serializing it.
+ * Approximates the JSON size (strings counted in characters, binaries in bytes).
  *
- * Coût borné quelles que soient les données (elles peuvent venir d'un client) :
- * profondeur et nombre de nœuds plafonnés, parcours arrêté dès que le budget est épuisé
- * (même au milieu d'un énorme tableau ou objet), structures cycliques coupées par la profondeur.
- * Ne lève jamais d'erreur : un accesseur (getter) ou un Proxy qui échoue donne une estimation partielle.
+ * Bounded cost whatever the data (it may come from a client):
+ * depth and node count are capped, the walk stops as soon as the budget is spent
+ * (even in the middle of a huge array or object), cyclic structures are cut by depth.
+ * Never throws: a getter or a Proxy that fails yields a partial estimate.
  */
 
 const MAX_DEPTH = 8;
@@ -17,15 +17,15 @@ interface Budget {
 
 export function estimateSize(args: readonly unknown[]): number {
   const budget: Budget = { nodes: 0 };
-  let total = 2; // crochets du tableau
+  let total = 2; // array brackets
   try {
     for (const a of args) {
-      if (typeof a === "function") continue; // callback d'accusé de réception
+      if (typeof a === "function") continue; // acknowledgement callback
       total += walk(a, 0, budget) + 1;
       if (budget.nodes > MAX_NODES) break;
     }
   } catch {
-    /* estimation partielle : ne jamais remonter d'erreur au jeu */
+    /* partial estimate: never pass an error up to the game */
   }
   return total;
 }

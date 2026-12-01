@@ -1,4 +1,4 @@
-/** Filtres de la console : types d'événement, client, groupe, nom (sous-chaînes, sans casse). */
+/** Console filters: event kinds, client, group, name (substrings, case-insensitive). */
 
 import type { ObsEvent } from "@sockpit/protocol";
 

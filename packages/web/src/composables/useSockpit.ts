@@ -1,9 +1,9 @@
 /**
- * État de la page : enregistrement, direct ou pause, curseur de la frise, filtres, sélection.
- * Une seule source de vérité : la frise pilote le curseur, la console et le détail le suivent.
+ * Page state: recording, live or paused, timeline cursor, filters, selection.
+ * A single source of truth: the timeline drives the cursor, the console and the detail follow it.
  *
- * Deux sources : le collecteur (WebSocket `/live`, quand la page est servie par lui ou que Vite
- * le relaie) ou le faux jeu (générateur), sinon.
+ * Two sources: the collector (WebSocket `/live`, when the page is served by it or Vite
+ * proxies it) or the fake game (generator) otherwise.
  */
 
 import { computed, markRaw, reactive, ref, shallowRef, watch } from "vue";
@@ -16,17 +16,17 @@ import type { LiveMessage, SessionInfo, StorageInfo } from "../data/live.js";
 
 export function useSockpit(options: { maxEvents?: number } = {}) {
   const recording = shallowRef(markRaw(new Recording(options.maxEvents)));
-  /** incrémenté à chaque lot : les vues relisent l'enregistrement */
+  /** incremented with each batch: views read the recording again */
   const version = ref(0);
-  /** en direct, le curseur suit le dernier événement ; en pause, il reste où on l'a mis */
+  /** live, the cursor follows the last event; paused, it stays where it was put */
   const live = ref(true);
-  /** heure du curseur (ms) ; null = fin de l'enregistrement */
+  /** cursor time (ms); null = end of the recording */
   const cursor = ref<number | null>(null);
   const selected = shallowRef<ObsEvent | null>(null);
   const filter = reactive(emptyFilter(KINDS));
-  /** événements qui passent le filtre, tenus à jour lot par lot */
+  /** events that pass the filter, kept up to date batch by batch */
   const filtered = shallowRef<ObsEvent[]>(markRaw([]));
-  /** heure du dernier lot reçu de chaque agent : à la reconnexion, l'historique déjà vu est ignoré */
+  /** time of the last batch received from each agent: on reconnect, history already seen is ignored */
   const lastBatchT = new Map<string, number>();
 
   const refilter = () => {
@@ -46,13 +46,13 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     version.value++;
   }
 
-  /** Indice, dans la liste filtrée, de l'événement au curseur (dernier en direct). */
+  /** Index, in the filtered list, of the event at the cursor (the last one when live). */
   const cursorIndex = computed(() => {
     void version.value;
     const list = filtered.value;
     if (live.value || cursor.value === null) return list.length - 1;
     const i = Math.min(list.length - 1, Math.max(0, indexAt(list, cursor.value)));
-    // Message sélectionné : c'est lui, pas le premier de la même milliseconde.
+    // Selected message: that one, not the first of the same millisecond.
     const sel = selected.value;
     if (sel && sel.t === cursor.value) for (let j = i; j < list.length && list[j].t === sel.t; j++) if (list[j] === sel) return j;
     return i;
@@ -81,22 +81,22 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     seek(events.length ? events[events.length - 1].t : Date.now());
   }
 
-  /* ----- Collecteur ----- */
+  /* ----- Collector ----- */
 
   /**
-   * "fake" : faux jeu ; "live" : collecteur ; "offline" : collecteur perdu, reconnexion en cours ;
-   * "idle" : onglet caché depuis longtemps, direct débranché (le module revient en veille) ;
-   * "session" : relecture d'une session enregistrée.
+   * "fake": fake game; "live": collector; "offline": collector lost, reconnecting;
+   * "idle": tab hidden for a long time, live feed detached (the module goes back to idle);
+   * "session": replay of a recorded session.
    */
   const source = ref<"fake" | "live" | "offline" | "idle" | "session" | "locked">("fake");
-  /** sessions enregistrées par le collecteur, et celle qu'on relit */
+  /** sessions recorded by the collector, and the one being replayed */
   const sessions = shallowRef<SessionInfo[]>([]);
   const currentSession = shallowRef<SessionInfo | null>(null);
-  /** taille du fichier des sessions */
+  /** size of the sessions file */
   const storage = shallowRef<StorageInfo | null>(null);
-  /** enregistrement manuel en cours (bouton « Enregistrer ») */
+  /** manual recording in progress ("Record" button) */
   const recordingSession = computed(() => sessions.value.find((x) => x.kind === "manual" && x.endedAt === null) ?? null);
-  /** lots que le collecteur n'a pas pu envoyer à cette page (page trop lente) */
+  /** batches the collector could not send to this page (page too slow) */
   const skipped = ref(0);
   let ws: WebSocket | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -110,8 +110,8 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   }
 
   /**
-   * Se branche sur le collecteur (`ws://hôte/live`) ; se reconnecte seul s'il redémarre.
-   * `keep` : garder ce qui est déjà affiché (reconnexion) et n'ajouter que les lots nouveaux.
+   * Connects to the collector (`ws://host/live`); reconnects on its own if it restarts.
+   * `keep`: keep what is already shown (reconnect) and only add new batches.
    */
   function connectLive(url: string, keep = false) {
     stopFake();
@@ -149,8 +149,8 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
       source.value = "offline";
       retry = setTimeout(async () => {
         retry = undefined;
-        // Connexion expirée (ou collecteur relancé : les connexions sont gardées en mémoire) :
-        // l'écran de connexion plutôt que des essais sans fin.
+        // Session expired (or collector restarted: sessions are kept in memory):
+        // the login screen rather than endless retries.
         const a = await authState();
         if (ws !== socket) return;
         if (a && !a.authenticated) source.value = "locked";
@@ -159,9 +159,9 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     };
   }
 
-  /* ----- Connexion (collecteur protégé par mot de passe) ----- */
+  /* ----- Login (password-protected collector) ----- */
 
-  /** État de la connexion ; undefined si le collecteur ne répond pas. */
+  /** Login state; undefined if the collector doesn't answer. */
   async function authState(): Promise<{ required: boolean; authenticated: boolean } | undefined> {
     try {
       const res = await fetch("/api/auth", { signal: AbortSignal.timeout(1_500) });
@@ -172,14 +172,14 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     }
   }
 
-  /** Connexion perdue ou expirée : on se débranche et la page affiche l'écran de connexion. */
+  /** Session lost or expired: disconnect and the page shows the login screen. */
   function lock() {
     stopPlay();
     disconnectLive();
     source.value = "locked";
   }
 
-  /** Rend un message d'erreur, ou null si la connexion a réussi. */
+  /** Returns an error message, or null if the login succeeded. */
   async function login(password: string): Promise<string | null> {
     try {
       const res = await fetch("/api/login", {
@@ -189,9 +189,9 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
       });
       if (res.ok) return null;
       const body = (await res.json().catch(() => ({}))) as { error?: string };
-      return body.error ?? `refusé (${res.status})`;
+      return body.error ?? `refused (${res.status})`;
     } catch {
-      return "collecteur injoignable";
+      return "collector unreachable";
     }
   }
 
@@ -201,10 +201,10 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     lock();
   }
 
-  /* ----- Onglet caché ----- */
+  /* ----- Hidden tab ----- */
 
-  // Tant qu'une page est branchée, le module envoie le détail (coûteux). Un onglet oublié en
-  // arrière-plan rend la veille au module au bout de `idleAfterMs`, et se rebranche au retour.
+  // As long as a page is connected, the module sends detail (costly). A tab forgotten in the
+  // background puts the module back to idle after `idleAfterMs`, and reconnects when it comes back.
   let hiddenTimer: ReturnType<typeof setTimeout> | undefined;
   function setHidden(hidden: boolean, idleAfterMs = 120_000) {
     if (hiddenTimer) clearTimeout(hiddenTimer);
@@ -227,7 +227,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     socket?.close();
   }
 
-  /* ----- Sessions enregistrées ----- */
+  /* ----- Recorded sessions ----- */
 
   async function api<T>(method: string, path: string): Promise<T | undefined> {
     try {
@@ -245,7 +245,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     if (st) storage.value = st;
   }
 
-  /** Fige la boîte noire du collecteur (les dernières minutes) en session. */
+  /** Freezes the collector's black box (the last minutes) into a session. */
   const freeze = (name = "") => api<SessionInfo>("POST", `/api/sessions/freeze?name=${encodeURIComponent(name)}`).then(refreshSessions);
   const startRecording = (name = "") => api<SessionInfo>("POST", `/api/sessions/record?name=${encodeURIComponent(name)}`).then(refreshSessions);
   async function stopRecording() {
@@ -254,7 +254,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     await refreshSessions();
   }
 
-  /** Relit une session : le direct est débranché, la frise couvre toute la session. */
+  /** Replays a session: the live feed is detached, the timeline covers the whole session. */
   async function openSession(id: number) {
     const data = await api<{ session: SessionInfo; batches: Batch[] }>("GET", `/api/sessions/${id}`);
     if (!data) return;
@@ -276,22 +276,22 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     await refreshSessions();
   }
 
-  /** Quitte la relecture d'une session et revient au direct du collecteur. */
+  /** Leaves session replay and goes back to the collector's live feed. */
   function backToLive() {
     currentSession.value = null;
     stopPlay();
     if (liveUrl) connectLive(liveUrl);
   }
 
-  /* ----- Lecture (relecture au ralenti ou en accéléré) ----- */
+  /* ----- Playback (slow motion or fast forward) ----- */
 
   const playing = ref(false);
-  /** vitesse de lecture : 1 = temps réel */
+  /** playback speed: 1 = real time */
   const speed = ref(1);
   let player: ReturnType<typeof setInterval> | undefined;
   const PLAY_TICK_MS = 50;
 
-  /** Lit à partir du curseur ; s'arrête à la fin (en direct : rejoint le direct). */
+  /** Plays from the cursor; stops at the end (live: rejoins the live feed). */
   function play() {
     const events = recording.value.events;
     if (!events.length) return;
@@ -318,13 +318,13 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     playing.value = false;
   }
 
-  /** Bouton « déclencher » : le collecteur le transmet au module, le faux jeu le simule. */
-  async function trigger(reason = "bouton de la page") {
+  /** "Trigger" button: the collector passes it on to the module, the fake game simulates it. */
+  async function trigger(reason = "page button") {
     if (source.value === "fake") return triggerFake(reason);
     await fetch(`/api/trigger?reason=${encodeURIComponent(reason)}`, { method: "POST" }).catch(() => undefined);
   }
 
-  /* ----- Faux jeu ----- */
+  /* ----- Fake game ----- */
 
   let game: FakeGame | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -347,7 +347,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     game = undefined;
   }
 
-  function triggerFake(reason = "bouton de la page") {
+  function triggerFake(reason = "page button") {
     game?.trigger(reason);
   }
 

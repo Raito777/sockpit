@@ -1,36 +1,36 @@
 /**
- * Générateur de fausses données au format v1 : un faux jeu (joueurs, groupes, déplacements,
- * chat, ping, changements de groupe, équipes réparties sur plusieurs groupes, boucle de jeu,
- * clients lents, déconnexions) qui produit
- * les lots qu'enverrait le module en mode détail, toutes les 100 ms.
+ * Fake data generator in format v1: a fake game (players, groups, moves,
+ * chat, ping, group changes, teams spread across several groups, game loop,
+ * slow clients, disconnections) that produces
+ * the batches the module would send in detail mode, every 100 ms.
  *
- * Sert à construire la page avant que le collecteur existe (étape 4), et aux tests.
- * Déterministe : même graine, mêmes lots (l'horloge est passée à chaque appel).
+ * Used to build the page before the collector existed (step 4), and by the tests.
+ * Deterministic: same seed, same batches (the clock is passed on each call).
  */
 
 import type { Batch, Counters, ObsEvent, Snapshot, TriggerSource, TypeCounter } from "@sockpit/protocol";
 
 export interface Scenario {
-  /** nombre de joueurs connectés en régime établi */
+  /** number of connected players in steady state */
   players: number;
-  /** nombre de groupes (rooms) */
+  /** number of groups (rooms) */
   groups: number;
-  /** messages par seconde et par joueur (déplacements surtout) */
+  /** messages per second per player (mostly moves) */
   rate?: number;
-  /** graine du générateur pseudo-aléatoire */
+  /** pseudo-random generator seed */
   seed?: number;
-  /** équipes : rooms transversales (un joueur sur trois en fait partie, en plus de son groupe de jeu) */
+  /** teams: cross-cutting rooms (one player in three is in one, on top of their game group) */
   parties?: number;
-  /** une room privée par joueur (sa « boîte aux lettres ») ; une partie des messages de chat y sont envoyés */
+  /** one private room per player (their "mailbox"); some chat messages are sent there */
   privateRooms?: boolean;
 }
 
 export const SMALL: Scenario = { players: 20, groups: 4, parties: 2 };
 export const LARGE: Scenario = { players: 1_000, groups: 100, parties: 15 };
-/** Un salon commun à tous les joueurs et une room privée par joueur (messages privés). */
+/** A lobby shared by all players and one private room per player (private messages). */
 export const LOBBY: Scenario = { players: 50, groups: 1, privateRooms: true };
 
-/** Générateur pseudo-aléatoire rapide et reproductible (mulberry32). */
+/** Fast and reproducible pseudo-random generator (mulberry32). */
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -46,11 +46,11 @@ interface Player {
   sid: string;
   label: string;
   group: number;
-  /** équipe (room transversale, en plus du groupe de jeu), ou -1 */
+  /** team (cross-cutting room, on top of the game group), or -1 */
   party: number;
-  /** room privée du joueur, si le scénario en donne */
+  /** the player's private room, if the scenario has them */
   inbox?: string;
-  /** client lent : ses écritures sur le réseau attendent */
+  /** slow client: its network writes wait */
   slow: boolean;
 }
 
@@ -58,14 +58,14 @@ const NS = "/";
 const TICK_MS = 100;
 
 export class FakeGame {
-  readonly agent = { id: "faux-jeu:4242", host: "faux-jeu", pid: 4242, lib: "socket.io" };
+  readonly agent = { id: "fake-game:4242", host: "fake-game", pid: 4242, lib: "socket.io" };
   private readonly random: () => number;
   private readonly rate: number;
   private readonly groupNames: string[];
-  /** équipes : rooms qui regroupent des joueurs de plusieurs groupes de jeu */
+  /** teams: rooms that bring together players from several game groups */
   private readonly partyNames: string[];
   private players = new Map<string, Player>();
-  /** joueurs par groupe */
+  /** players per group */
   private count: number[];
   private seq = 0;
   private inSeq = 0;
@@ -85,18 +85,18 @@ export class FakeGame {
     this.count = new Array(scenario.groups).fill(0);
   }
 
-  /** Déclenchement au prochain lot (bouton « enregistrer », erreur simulée). */
+  /** Trigger with the next batch ("record" button, simulated error). */
   trigger(reason: string, source: TriggerSource = "collector") {
     this.pendingTrigger = { source, reason };
   }
 
-  /** Clients connectés et leur groupe (pour la carte et les tests). */
+  /** Connected clients and their group (for the map and the tests). */
   state(): { sid: string; label: string; group: string }[] {
     return [...this.players.values()].map((p) => ({ sid: p.sid, label: p.label, group: this.groupNames[p.group] }));
   }
 
   /**
-   * Produit le lot des 100 ms écoulées jusqu'à `now`. Le premier appel connecte tous les joueurs.
+   * Produces the batch for the 100 ms elapsed until `now`. The first call connects every player.
    */
   next(now: number): Batch {
     const from = this.last < 0 ? now - TICK_MS : this.last;
@@ -110,12 +110,12 @@ export class FakeGame {
 
     const span = (now - from) / 1000;
     for (const p of [...this.players.values()]) {
-      // Nombre de messages du joueur sur la tranche (loi de Poisson approchée).
+      // Number of messages from the player in the slice (approximate Poisson distribution).
       let k = 0;
       const expected = this.rate * span;
       for (let r = this.random(); r < expected && k < 5; r += this.random()) k++;
       for (let i = 0; i < k; i++) this.play(events, p, at());
-      // Départ rare (transport coupé, délai de ping dépassé) remplacé par un nouveau joueur.
+      // Rare departure (transport closed, ping timeout) replaced by a new player.
       if (this.random() < 0.0004 * span * 10) {
         const t = at();
         const unsent = p.slow && this.random() < 0.5 ? 1 + Math.floor(this.random() * 6) : undefined;
@@ -129,7 +129,7 @@ export class FakeGame {
       }
     }
 
-    // Boucle de jeu : un tick par groupe et par seconde, sans cause.
+    // Game loop: one tick per group per second, without a cause.
     const second = Math.floor(now / 1000);
     if (second !== this.lastGameTick) {
       this.lastGameTick = second;
@@ -165,13 +165,13 @@ export class FakeGame {
     const n = ++this.sidSeq;
     const p: Player = {
       sid: sidOf(n, this.random),
-      label: `joueur-${n}`,
+      label: `player-${n}`,
       group: Math.floor(this.random() * this.scenario.groups),
       party: -1,
-      // Toujours au moins un client lent (le 3e), pour que les écritures retardées se voient.
+      // Always at least one slow client (the 3rd), so delayed writes show up.
       slow: this.random() < 0.03 || n === 3,
     };
-    // Un joueur sur trois environ est aussi dans une équipe (room transversale).
+    // About one player in three is also in a team (cross-cutting room).
     if (this.partyNames.length && this.random() < 0.35) p.party = Math.floor(this.random() * this.partyNames.length);
     if (this.scenario.privateRooms) p.inbox = anonymousGroup(100_000 + n);
     this.players.set(p.sid, p);
@@ -193,7 +193,7 @@ export class FakeGame {
     return this.count[group];
   }
 
-  /** Un message du joueur et ce que le serveur en fait. */
+  /** A message from the player and what the server does with it. */
   private play(events: ObsEvent[], p: Player, t: number) {
     const id = ++this.inSeq;
     const group = this.groupNames[p.group];
@@ -202,12 +202,12 @@ export class FakeGame {
       events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "move", bytes: 24 + Math.floor(this.random() * 8), id });
       events.push({ k: "bcast", t, ns: NS, from: p.sid, groups: [group], except: [p.sid], ev: "state", bytes: 62, n: Math.max(0, this.members(p.group) - 1), cause: id });
     } else if (r < 0.95 && p.party >= 0 && this.random() < 0.5) {
-      // Message d'équipe : diffusé à la room de l'équipe, répartie sur plusieurs groupes de jeu.
+      // Team message: broadcast to the team's room, spread over several game groups.
       const bytes = 20 + Math.floor(this.random() * 80);
       events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "team-chat", bytes, id });
       events.push({ k: "bcast", t: t + 1, ns: NS, from: "server", groups: [this.partyNames[p.party]], except: [], ev: "team-chat", bytes: bytes + 18, n: this.partyMembers(p.party), cause: id });
     } else if (r < 0.95 && this.scenario.privateRooms && this.random() < 0.5) {
-      // Message privé : envoyé à la room privée d'un autre joueur.
+      // Private message: sent to another player's private room.
       const others = [...this.players.values()];
       const to = others[Math.floor(this.random() * others.length)];
       const bytes = 20 + Math.floor(this.random() * 80);
@@ -230,7 +230,7 @@ export class FakeGame {
       events.push({ k: "join", t: t + 1, ns: NS, sid: p.sid, group: this.groupNames[next], cause: id });
       events.push({ k: "out", t: t + 1, ns: NS, sid: p.sid, ev: "switched", bytes: 30, cause: id });
     }
-    // Client lent : de temps en temps, ses paquets attendent avant d'être écrits.
+    // Slow client: from time to time, its packets wait before being written.
     if (p.slow && this.random() < 0.3) {
       events.push({ k: "wire", t: t + 60, ns: NS, sid: p.sid, packets: 1 + Math.floor(this.random() * 8), waitMs: 60 + Math.floor(this.random() * 400) });
     }
@@ -250,9 +250,9 @@ export class FakeGame {
     let unsent = 0;
     for (const e of this.window) {
       if (e.k === "in" || e.k === "out" || e.k === "bcast") {
-        const key = `${e.k}:${e.ev ?? "(sans nom)"}`;
+        const key = `${e.k}:${e.ev ?? "(unnamed)"}`;
         let c = types.get(key);
-        if (!c) types.set(key, (c = { dir: e.k, ev: e.ev ?? "(sans nom)", n: 0, bytes: 0, deliveries: 0 }));
+        if (!c) types.set(key, (c = { dir: e.k, ev: e.ev ?? "(unnamed)", n: 0, bytes: 0, deliveries: 0 }));
         c.n++;
         c.bytes += e.bytes;
         c.deliveries += e.k === "in" ? 0 : e.k === "out" ? 1 : e.n;
@@ -272,7 +272,7 @@ export class FakeGame {
   }
 }
 
-/** Empreinte de groupe au format du module (`g-` + 12 caractères hexadécimaux). */
+/** Group fingerprint in the module's format (`g-` + 12 hexadecimal characters). */
 function anonymousGroup(i: number): string {
   let h = (i + 1) * 2654435761;
   let s = "";
@@ -284,7 +284,7 @@ function anonymousGroup(i: number): string {
 }
 
 const SID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-/** Identifiant de socket au style de Socket.IO (20 caractères), unique grâce au numéro. */
+/** Socket id in Socket.IO style (20 characters), unique thanks to the number. */
 function sidOf(n: number, random: () => number): string {
   let s = n.toString(36);
   while (s.length < 20) s += SID_CHARS[Math.floor(random() * SID_CHARS.length)];

@@ -10,16 +10,16 @@ function run(scenario: Scenario, seconds: number, t0 = 1_800_000_000_000) {
   return { game, batches, events: batches.flatMap((b) => b.events) };
 }
 
-describe("faux jeu au format v1", () => {
-  test("20 joueurs, 4 groupes : lots conformes au schéma, réalistes", () => {
+describe("fake game in format v1", () => {
+  test("20 players, 4 groups: batches conforming to the schema, realistic", () => {
     const { batches, events } = run(SMALL, 60);
     for (const b of batches) expect(Check(BatchSchema, b), JSON.stringify([...Errors(BatchSchema, b)].slice(0, 2))).toBe(true);
     const kinds = new Set(events.map((e) => e.k));
     for (const k of ["connect", "join", "in", "out", "bcast", "leave", "wire"]) expect(kinds.has(k as ObsEvent["k"]), k).toBe(true);
     const last = batches.findLast((b) => b.counters)!.counters!;
     expect(last.players).toBe(20);
-    expect(last.groups).toBeLessThanOrEqual(6); // 4 groupes de jeu + 2 équipes
-    // ~1 message par joueur et par seconde
+    expect(last.groups).toBeLessThanOrEqual(6); // 4 game groups + 2 teams
+    // ~1 message per player per second
     const inbound = events.filter((e) => e.k === "in").length / 60;
     expect(inbound).toBeGreaterThan(12);
     expect(inbound).toBeLessThan(30);
@@ -27,7 +27,7 @@ describe("faux jeu au format v1", () => {
     expect(batches[0].snapshot).toBeDefined();
   });
 
-  test("chaque envoi qui porte une cause renvoie à un message entrant antérieur ; la boucle de jeu n'en a pas", () => {
+  test("every send carrying a cause points to an earlier incoming message; the game loop has none", () => {
     const { events } = run(SMALL, 20);
     const ids = new Map<number, ObsEvent>();
     for (const e of events) {
@@ -41,28 +41,28 @@ describe("faux jeu au format v1", () => {
     }
   });
 
-  test("1 000 joueurs, 100 groupes : volume de la cible, conforme", () => {
+  test("1,000 players, 100 groups: target volume, conforming", () => {
     const { batches, events } = run(LARGE, 10);
     for (const b of batches.slice(0, 20)) expect(Check(BatchSchema, b)).toBe(true);
     const perSecond = events.length / 10;
     expect(perSecond).toBeGreaterThan(1_500);
     expect(perSecond).toBeLessThan(3_500);
-    // 100 groupes de jeu + 15 équipes
+    // 100 game groups + 15 teams
     expect(batches.findLast((b) => b.counters)!.counters!.groups).toBe(115);
   });
 
-  test("déterministe ; déclenchement au lot suivant", () => {
+  test("deterministic; trigger with the next batch", () => {
     const a = run(SMALL, 3).events;
     const b = run(SMALL, 3).events;
     expect(a).toEqual(b);
     const game = new FakeGame(SMALL);
     game.next(1_000);
-    game.trigger("bouton");
+    game.trigger("button");
     const batch = game.next(1_100);
-    expect(batch.events.at(-1)).toMatchObject({ k: "trigger", source: "collector", reason: "bouton" });
+    expect(batch.events.at(-1)).toMatchObject({ k: "trigger", source: "collector", reason: "button" });
   });
 
-  test("groupes anonymisés comme le module (g- + 12 hexadécimaux)", () => {
+  test("groups anonymized like the module (g- + 12 hex characters)", () => {
     const { game } = run(SMALL, 1);
     for (const c of game.state()) expect(c.group).toMatch(/^g-[0-9a-f]{12}$/);
   });

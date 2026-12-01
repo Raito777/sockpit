@@ -1,8 +1,8 @@
 /**
- * Fausse page pour le banc d'essai : se branche sur le WebSocket /live du collecteur (ce qui le
- * fait passer le module en détail) et affiche toutes les 5 s le débit reçu et le retard.
+ * Fake page for the benchmark: connects to the collector's /live WebSocket (which
+ * switches the module to detail) and prints the received rate and lag every 5 s.
  *
- *   npm run bench:page            (collecteur : npm run collector)
+ *   npm run bench:page            (collector: npm run collector)
  */
 
 import WebSocket from "ws";
@@ -21,7 +21,7 @@ ws.on("message", (data) => {
   const text = String(data);
   bytes += text.length;
   const msg = JSON.parse(text) as { type: string; history?: Batch[]; batches?: Batch[]; skipped?: number };
-  if (msg.type === "hello") console.log(`[page] branchée, historique : ${msg.history!.reduce((n, b) => n + b.events.length, 0)} événements`);
+  if (msg.type === "hello") console.log(`[page] connected, history: ${msg.history!.reduce((n, b) => n + b.events.length, 0)} events`);
   if (msg.type === "lag") skipped += msg.skipped!;
   if (msg.type !== "batches") return;
   const now = Date.now();
@@ -31,11 +31,11 @@ ws.on("message", (data) => {
     maxDelay = Math.max(maxDelay, now - b.t);
   }
 });
-ws.on("close", () => console.log("[page] collecteur fermé"));
+ws.on("close", () => console.log("[page] collector closed"));
 
 setInterval(() => {
   const s = (Date.now() - start) / 1000;
-  console.log(`[page] événements=${Math.round(events / s)}/s lots=${Math.round(batches / s)}/s réseau=${Math.round(bytes / s / 1024)} Ko/s retard max (module → page)=${maxDelay} ms sautés=${skipped}`);
+  console.log(`[page] events=${Math.round(events / s)}/s batches=${Math.round(batches / s)}/s network=${Math.round(bytes / s / 1024)} KB/s max lag (module → page)=${maxDelay} ms skipped=${skipped}`);
   events = batches = bytes = maxDelay = 0;
   start = Date.now();
 }, 5_000);

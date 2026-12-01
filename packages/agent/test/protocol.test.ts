@@ -1,6 +1,6 @@
 /**
- * Conformité : les lots réellement produits par le module (veille, détail, déclenchement,
- * plafond) passent le schéma TypeBox de @sockpit/protocol.
+ * Conformance: the batches actually produced by the module (idle, detail, trigger,
+ * ceiling) pass the TypeBox schema of @sockpit/protocol.
  */
 
 import { test } from "node:test";
@@ -23,7 +23,7 @@ class FakeSocket extends EventEmitter {
   send(ev: string) { for (const f of this.anyOut) f(ev, { ok: 1 }); }
 }
 
-test("les lots du module sont conformes au schéma v1", async () => {
+test("module batches conform to the v1 schema", async () => {
   const adapter = Object.assign(new EventEmitter(), {
     rooms: new Map<string, Set<string>>(), sids: new Map<string, Set<string>>(),
     broadcast(_packet: unknown, _opts: unknown) {},
@@ -41,12 +41,12 @@ test("les lots du module sont conformes au schéma v1", async () => {
   adapter.sids.set("A", new Set(["A"]));
   nsp.emit("connection", a);
   a.on("move", () => a.send("pong"));
-  await observer.flush(); // veille : compteurs seulement
+  await observer.flush(); // idle: counters only
   a.receive("move", { x: 1 });
   adapter.emit("join-room", "room-1", "A");
   nsp.adapter.broadcast({ data: ["state", { x: 1 }] }, { rooms: new Set(["room-1"]), except: new Set(["A"]) });
   await new Promise((r) => setImmediate(r));
-  observer.trigger("essai"); // envoie les dernières secondes gardées en veille (connect compris)
+  observer.trigger("test"); // sends the last seconds kept while idle (connect included)
   await new Promise((r) => setImmediate(r));
   await observer.flush();
   a.receive("move", { x: 2 });
@@ -58,8 +58,8 @@ test("les lots du module sont conformes au schéma v1", async () => {
 
   assert.ok(batches.length >= 3);
   const kinds = new Set(batches.flatMap((b) => b.events.map((e) => e.k)));
-  for (const k of ["connect", "in", "out", "bcast", "join", "trigger", "disconnect"]) assert.ok(kinds.has(k as never), `${k} présent`);
-  assert.ok(batches.some((b) => b.counters?.load), "compteurs avec load");
+  for (const k of ["connect", "in", "out", "bcast", "join", "trigger", "disconnect"]) assert.ok(kinds.has(k as never), `${k} present`);
+  assert.ok(batches.some((b) => b.counters?.load), "counters with load");
   for (const b of batches) {
     assert.ok(Check(BatchSchema, b), JSON.stringify([...Errors(BatchSchema, b)].slice(0, 3)));
   }

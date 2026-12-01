@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Console des messages : liste virtualisée (TanStack Virtual), suit le curseur de la frise.
- * Tout est affiché comme du texte ({{ }}), jamais comme du HTML : les noms viennent des clients.
+ * Message console: virtualized list (TanStack Virtual), follows the timeline cursor.
+ * Everything is shown as text ({{ }}), never as HTML: names come from clients.
  */
 import { computed, ref, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
@@ -10,9 +10,9 @@ import { KIND_LABELS, clock, eventName, route, sizeText } from "../data/describe
 
 const props = defineProps<{
   events: ObsEvent[];
-  /** change à chaque lot (la liste est modifiée sur place) */
+  /** changes with each batch (the list is modified in place) */
   version: number;
-  /** indice de l'événement au curseur */
+  /** index of the event at the cursor */
   activeIndex: number;
   selected: ObsEvent | null;
   live: boolean;
@@ -25,14 +25,14 @@ const scroller = ref<HTMLElement | null>(null);
 const virtualizer = useVirtualizer(
   computed(() => {
     void props.version;
-    // Relu une fois l'élément monté : sans lui, aucune ligne n'est calculée.
+    // Read again once the element is mounted: without it, no row is computed.
     void scroller.value;
     return {
       count: props.events.length,
       getScrollElement: () => scroller.value,
       estimateSize: () => ROW,
       overscan: 12,
-      // Taille de départ, avant la première mesure (et dans les tests, sans mise en page).
+      // Initial size, before the first measurement (and in tests, without layout).
       initialRect: { width: 800, height: 600 },
     };
   }),
@@ -56,7 +56,7 @@ watch(
 <template>
   <div class="console">
     <div class="head" role="row">
-      <span>heure</span><span>type</span><span>nom</span><span>de → vers</span><span class="num">taille</span>
+      <span>time</span><span>kind</span><span>name</span><span>from → to</span><span class="num">size</span>
     </div>
     <div ref="scroller" class="scroller" role="list" aria-label="Messages">
       <div :style="{ height: `${total}px`, position: 'relative' }">
@@ -77,7 +77,7 @@ watch(
         </div>
       </div>
     </div>
-    <p v-if="!events.length" class="empty">Aucun message pour ces filtres.</p>
+    <p v-if="!events.length" class="empty">No messages for these filters.</p>
   </div>
 </template>
 

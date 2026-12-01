@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /**
- * Frise (uPlot) : volume par seconde. Un clic place le curseur, qui pilote la console et le détail.
+ * Timeline (uPlot): volume per second. A click places the cursor, which drives the console and the detail.
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 
 const props = defineProps<{
-  /** [secondes, entrants, envois directs, diffusions, livraisons] */
+  /** [seconds, received, direct sends, broadcasts, deliveries] */
   data: [number[], number[], number[], number[], number[]];
-  /** curseur (ms) ; null = direct */
+  /** cursor (ms); null = live */
   cursor: number | null;
   live: boolean;
 }>();
@@ -19,7 +19,7 @@ const box = ref<HTMLDivElement>();
 let plot: uPlot | undefined;
 let resize: ResizeObserver | undefined;
 
-/** Trait vertical du curseur (en direct : la dernière seconde). */
+/** Vertical cursor line (live: the last second). */
 const cursorLine: uPlot.Plugin = {
   hooks: {
     draw: [
@@ -42,13 +42,13 @@ const cursorLine: uPlot.Plugin = {
   },
 };
 
-/** Nombre à la française (espace des milliers). */
-const nf = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 });
+/** Number with comma thousands separators. */
+const nf = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const num = (_u: uPlot, v: number | null) => (v == null ? "--" : nf.format(v));
 
 /**
- * Sans survol, la légende montre les valeurs de la seconde du curseur (la dernière en direct)
- * au lieu de « -- ».
+ * Without hover, the legend shows the values of the cursor's second (the last one when live)
+ * instead of "--".
  */
 function legendAtCursor(u: uPlot) {
   if (u.cursor.idx != null) return;
@@ -60,7 +60,7 @@ function legendAtCursor(u: uPlot) {
   u.setLegend({ idx }, false);
 }
 
-/** Heure lisible (hh:mm:ss) d'une seconde depuis l'époque. */
+/** Readable time (hh:mm:ss) of a second since the epoch. */
 function hms(s: number): string {
   const d = new Date(s * 1000);
   return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
@@ -79,11 +79,11 @@ function options(width: number): uPlot.Options {
       { scale: "d", side: 1, stroke: "currentColor", grid: { show: false }, size: 65, values: (u, splits) => splits.map((v) => num(u, v)) },
     ],
     series: [
-      { label: "heure", value: (_u, v) => (v == null ? "--" : hms(v)) },
-      { label: "reçus/s", stroke: "#1c7ed6", width: 1.5, value: num },
-      { label: "envoyés/s", stroke: "#ae3ec9", width: 1.5, value: num },
-      { label: "diffusés/s", stroke: "#f08c00", width: 1.5, value: num },
-      { label: "livraisons/s", stroke: "#868e96", width: 1, dash: [4, 4], scale: "d", value: num },
+      { label: "time", value: (_u, v) => (v == null ? "--" : hms(v)) },
+      { label: "received/s", stroke: "#1c7ed6", width: 1.5, value: num },
+      { label: "sent/s", stroke: "#ae3ec9", width: 1.5, value: num },
+      { label: "broadcast/s", stroke: "#f08c00", width: 1.5, value: num },
+      { label: "deliveries/s", stroke: "#868e96", width: 1, dash: [4, 4], scale: "d", value: num },
     ],
   };
 }
@@ -117,7 +117,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="box" class="timeline" aria-label="Frise : volume de messages par seconde" />
+  <div ref="box" class="timeline" aria-label="Timeline: messages per second" />
 </template>
 
 <style scoped>

@@ -1,7 +1,7 @@
 /**
- * Carte : position du serveur, des groupes (grappes) et des clients (points), liens d'appartenance
- * pour les clients de plusieurs groupes, particules des messages, et trafic agrégé.
- * Calculs purs (testables) ; le dessin est dans NetworkMap.vue (Canvas 2D).
+ * Map: position of the server, groups (clusters) and clients (dots), membership links
+ * for clients in several groups, message particles, and aggregated traffic.
+ * Pure computations (testable); drawing lives in NetworkMap.vue (Canvas 2D).
  */
 
 import type { ObsEvent } from "@sockpit/protocol";
@@ -11,60 +11,60 @@ export interface Point { x: number; y: number }
 
 export interface GroupSpot extends Point {
   r: number;
-  /** nombre de membres */
+  /** number of members */
   size: number;
 }
 
 export interface MapLayout {
   server: Point;
-  /** grappes : les groupes dessinés comme tels */
+  /** clusters: the groups drawn as such */
   groups: Map<string, GroupSpot>;
   clients: Map<string, Point>;
-  /** membres de chaque groupe (tous, y compris rooms privées et groupes de fond) */
+  /** members of each group (all of them, including private rooms and background groups) */
   members: Map<string, string[]>;
-  /** groupes de chaque client qui en a plusieurs dessinés en grappes */
+  /** groups of each client that has several drawn as clusters */
   multi: Map<string, string[]>;
   /**
-   * Liens d'appartenance : un client de plusieurs groupes est relié à chaque grappe dont il fait
-   * partie (sauf celle où il est dessiné). C'est ce qui montre que deux joueurs partagent un groupe.
+   * Membership links: a client in several groups is linked to each cluster it belongs
+   * to (except the one it is drawn in). This is what shows that two players share a group.
    */
   links: { sid: string; group: string }[];
-  /** clients placés entre leurs grappes (groupes de tailles comparables) */
+  /** clients placed between their clusters (groups of comparable sizes) */
   bridges: Set<string>;
-  /** grappe où chaque client est dessiné (absent : pont entre grappes, ou sans grappe) */
+  /** cluster each client is drawn in (absent: bridge between clusters, or no cluster) */
   host: Map<string, string>;
   /**
-   * Rooms privées : groupe d'un seul membre, qui est aussi dans un autre groupe (sa « boîte aux
-   * lettres »). Pas de grappe : un message envoyé à ce groupe va droit au joueur.
+   * Private rooms: a group with a single member, who is also in another group (their
+   * "mailbox"). No cluster: a message sent to this group goes straight to the player.
    */
   inboxes: Map<string, string>;
   /**
-   * Groupes de fond : ceux qui contiennent presque tout le monde (salon général). Pas de grappe,
-   * personne n'y est rangé : un anneau autour de la carte.
+   * Background groups: those containing almost everyone (general lobby). No cluster,
+   * nobody is placed in them: a ring around the map.
    */
   backgrounds: Map<string, GroupSpot>;
 }
 
 const GOLDEN = 2.399963229728653;
-/** part des clients au-delà de laquelle un groupe devient un fond */
+/** share of clients above which a group becomes a background */
 const BACKGROUND_SHARE = 0.8;
-/** pas de groupe de fond en dessous de ce nombre de clients (trop peu pour en juger) */
+/** no background group below this number of clients (too few to tell) */
 const BACKGROUND_MIN = 5;
 
 /**
- * Disposition. Avant tout, deux sortes de groupes ne sont pas dessinées en grappes, reconnues à
- * leur seule taille (rien de propre à un jeu ni à Socket.IO) :
- * - une room privée (un seul membre, qui est aussi dans un autre groupe) devient une propriété du
- *   joueur ;
- * - un groupe de fond (au moins 80 % des clients) devient un anneau autour de la carte.
- * Ensuite, grappes autour du serveur, rangées pour que les groupes qui partagent des membres
- * soient voisins : sur un cercle jusqu'à 12 groupes, au-delà sur des anneaux concentriques.
- * Un client d'un seul groupe est dans sa grappe. Un client de plusieurs groupes est dans la grappe
- * de son groupe principal (nettement plus petit que les autres : sa partie plutôt que son équipe) ;
- * sinon il est placé au barycentre de ses grappes, entre elles, avec les autres clients des mêmes
- * groupes. Dans les deux cas, il est relié aux grappes de ses autres groupes. Les clients sans
- * grappe sont répartis autour du serveur (dans tout le disque s'il n'y a aucune grappe).
- * Coordonnées dans [0, 1] × [0, 1].
+ * Layout. First of all, two kinds of groups are not drawn as clusters, recognized by
+ * their size alone (nothing specific to a game or to Socket.IO):
+ * - a private room (a single member, who is also in another group) becomes a property of the
+ *   player;
+ * - a background group (at least 80% of clients) becomes a ring around the map.
+ * Then, clusters around the server, ordered so that groups sharing members
+ * are neighbors: on a circle up to 12 groups, beyond that on concentric rings.
+ * A client in a single group is in its cluster. A client in several groups is in the cluster
+ * of its main group (clearly smaller than the others: its match rather than its team);
+ * otherwise it is placed at the barycenter of its clusters, between them, with the other clients of the same
+ * groups. In both cases, it is linked to the clusters of its other groups. Clients without a
+ * cluster are spread around the server (over the whole disc if there is no cluster).
+ * Coordinates in [0, 1] × [0, 1].
  */
 export function layout(groups: Map<string, string[]>, loose: string[]): MapLayout {
   const server = { x: 0.5, y: 0.5 };
@@ -73,7 +73,7 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
     inboxes: new Map(), backgrounds: new Map(),
   };
 
-  // Groupes de chaque client.
+  // Groups of each client.
   const memberOf = new Map<string, string[]>();
   for (const [g, sids] of groups) {
     for (const sid of sids) {
@@ -84,7 +84,7 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
   }
   const total = memberOf.size + loose.length;
 
-  // Rooms privées et groupes de fond : reconnus à leur taille.
+  // Private rooms and background groups: recognized by their size.
   const clustered = new Map<string, string[]>();
   for (const [g, sids] of groups) {
     if (sids.length === 1 && memberOf.get(sids[0])!.length > 1) out.inboxes.set(g, sids[0]);
@@ -96,12 +96,12 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
   for (const [g, sids] of clustered) for (const sid of sids) push(groupsOf, sid, g);
   for (const [sid, gs] of groupsOf) if (gs.length > 1) out.multi.set(sid, gs.sort());
 
-  // Grappes, dans l'ordre qui rapproche les groupes qui partagent des membres.
+  // Clusters, in the order that brings groups sharing members together.
   const order = orderGroups([...clustered.keys()].sort(), out.multi);
   const spots = placeGroups(order.length);
   order.forEach((g, i) => out.groups.set(g, { ...spots.at[i], r: spots.r, size: clustered.get(g)!.length }));
 
-  // Où dessiner chaque client : sa grappe (hôte), ou un pont entre ses grappes.
+  // Where to draw each client: its cluster (host), or a bridge between its clusters.
   const hosted = new Map<string, string[]>();
   const bridges = new Map<string, { at: Point; sids: string[] }>();
   for (const [g, sids] of clustered) {
@@ -111,7 +111,7 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
         push(hosted, g, sid);
         continue;
       }
-      if (gs[0] !== g) continue; // traité une fois, avec son premier groupe
+      if (gs[0] !== g) continue; // handled once, with its first group
       const at = barycentre(gs, out.groups);
       const host = mainGroup(gs, clustered) ?? nearestGroup(at, out.groups, gs);
       if (host) {
@@ -135,7 +135,7 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
     });
   }
   for (const b of bridges.values()) {
-    // Loin du serveur, pour ne pas le cacher.
+    // Away from the server, so as not to hide it.
     let { x, y } = b.at;
     const dx = x - 0.5;
     const dy = y - 0.5;
@@ -153,8 +153,8 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
       out.bridges.add(sid);
     });
   }
-  // Sans grappe (sans groupe, ou seulement une room privée ou un groupe de fond) : autour du
-  // serveur ; dans tout le disque s'il n'y a aucune grappe (salon commun à tous, par exemple).
+  // No cluster (no group, or only a private room or a background group): around the
+  // server; over the whole disc if there is no cluster at all (a lobby shared by everyone, for example).
   const free = [...[...memberOf.keys()].filter((sid) => !groupsOf.has(sid)).sort(), ...loose];
   const [lo, hi] = out.groups.size ? [0.06, 0.13] : [0.08, 0.44];
   free.forEach((sid, k) => {
@@ -171,7 +171,7 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
   else m.set(k, [v]);
 }
 
-/** Barycentre des grappes, chaque groupe pesant 1 / taille² (les petits groupes tirent plus fort). */
+/** Barycenter of the clusters, each group weighing 1 / size² (small groups pull harder). */
 function barycentre(gs: string[], spots: Map<string, GroupSpot>): Point {
   let x = 0;
   let y = 0;
@@ -187,16 +187,16 @@ function barycentre(gs: string[], spots: Map<string, GroupSpot>): Point {
 }
 
 /**
- * Groupe principal d'un client : le plus petit, s'il l'est nettement (moitié moins de membres que
- * le suivant). Une partie de 10 joueurs l'emporte sur une équipe de 25 ou un salon général ;
- * deux parties de même taille, non (le client est placé entre elles).
+ * A client's main group: the smallest one, if clearly so (half as many members as
+ * the next). A 10-player match wins over a 25-player team or a general lobby;
+ * two matches of the same size don't (the client is placed between them).
  */
 function mainGroup(gs: string[], groups: Map<string, string[]>): string | undefined {
   const sizes = gs.map((g) => ({ g, n: groups.get(g)!.length })).sort((a, b) => a.n - b.n || (a.g < b.g ? -1 : 1));
   return sizes[0].n * 2 <= sizes[1].n ? sizes[0].g : undefined;
 }
 
-/** Grappe (parmi `gs`) qui contient le point, à 1,3 rayon près ; sinon aucune. */
+/** Cluster (among `gs`) that contains the point, within 1.3 radii; otherwise none. */
 function nearestGroup(p: Point, spots: Map<string, GroupSpot>, gs: string[]): string | undefined {
   let best: string | undefined;
   let bestD = Infinity;
@@ -209,8 +209,8 @@ function nearestGroup(p: Point, spots: Map<string, GroupSpot>, gs: string[]): st
 }
 
 /**
- * Ordre des grappes : on enchaîne chaque fois le groupe qui partage le plus de membres avec les
- * derniers placés (à égalité, ordre des noms). Sans membres partagés : ordre des noms.
+ * Cluster order: each time, chain the group that shares the most members with the
+ * last ones placed (ties: name order). Without shared members: name order.
  */
 export function orderGroups(names: string[], multi: Map<string, string[]>): string[] {
   if (multi.size === 0 || names.length < 3) return names;
@@ -224,7 +224,7 @@ export function orderGroups(names: string[], multi: Map<string, string[]>): stri
     const list = gs.slice(0, 10);
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) { add(list[i], list[j]); add(list[j], list[i]); }
   }
-  // Commencer par un bout de chaîne : le groupe lié aux autres le moins de fois (mais au moins une).
+  // Start at one end of the chain: the group linked to the others the fewest times (but at least once).
   let start = names[0];
   let startScore = Infinity;
   for (const g of names) {
@@ -238,7 +238,7 @@ export function orderGroups(names: string[], multi: Map<string, string[]>): stri
   while (left.size) {
     let best: string | undefined;
     let bestScore = 0;
-    // Les trois derniers placés, le plus récent compte double.
+    // The last three placed, the most recent counts double.
     for (const g of left) {
       let s = 0;
       for (let k = 1; k <= 3 && k <= order.length; k++) s += (shared.get(order[order.length - k])?.get(g) ?? 0) * (k === 1 ? 2 : 1);
@@ -252,8 +252,8 @@ export function orderGroups(names: string[], multi: Map<string, string[]>): stri
 }
 
 /**
- * Centres des grappes : un cercle jusqu'à 12 groupes ; au-delà, anneaux concentriques remplis
- * dans l'ordre (des voisins dans l'ordre sont voisins sur la carte).
+ * Cluster centers: a circle up to 12 groups; beyond that, concentric rings filled
+ * in order (neighbors in the order are neighbors on the map).
  */
 function placeGroups(n: number): { at: Point[]; r: number } {
   const at: Point[] = [];
@@ -277,7 +277,7 @@ function placeGroups(n: number): { at: Point[]; r: number } {
     if (rings.reduce((s, x) => s + x.cap, 0) >= n) break;
     r *= 0.96;
   }
-  // Répartition proportionnelle à la place de chaque anneau.
+  // Distribution proportional to the room on each ring.
   const total = rings.reduce((s, x) => s + x.cap, 0);
   let left = n;
   rings.forEach((ring, k) => {
@@ -291,25 +291,25 @@ function placeGroups(n: number): { at: Point[]; r: number } {
   return { at, r };
 }
 
-/** Spirale de Vogel : n points répartis dans le disque unité. */
+/** Vogel spiral: n points spread over the unit disc. */
 function spiral(k: number, n: number): Point {
   const rr = Math.sqrt((k + 0.5) / Math.max(1, n));
   const a = k * GOLDEN;
   return { x: rr * Math.cos(a) * 0.9, y: rr * Math.sin(a) * 0.9 };
 }
 
-/* ----- Message sélectionné ----- */
+/* ----- Selected message ----- */
 
-/** Ce qu'il faut souligner sur la carte pour un message sélectionné. */
+/** What to highlight on the map for a selected message. */
 export interface Highlight {
   segments: [Point, Point][];
-  /** grappes visées */
+  /** target clusters */
   rings: (Point & { r: number })[];
-  /** clients concernés (émetteur, destinataire) */
+  /** clients involved (sender, recipient) */
   points: Point[];
 }
 
-/** Chemin d'un message sur la carte : émetteur → serveur → groupes ou client destinataire. */
+/** A message's path on the map: sender → server → groups or recipient client. */
 export function highlight(e: ObsEvent, L: MapLayout): Highlight {
   const h: Highlight = { segments: [], rings: [], points: [] };
   const client = (sid: string) => L.clients.get(sid);
@@ -334,7 +334,7 @@ export function highlight(e: ObsEvent, L: MapLayout): Highlight {
         if ("r" in c) h.rings.push(c as Point & { r: number });
         else h.points.push(c);
       }
-      // Tout l'espace : toutes les grappes et les groupes de fond.
+      // Whole space: every cluster and the background groups.
       if (e.groups.length === 0) {
         for (const c of L.groups.values()) { h.segments.push([L.server, c]); h.rings.push(c); }
         for (const c of L.backgrounds.values()) h.rings.push(c);
@@ -361,63 +361,63 @@ export function highlight(e: ObsEvent, L: MapLayout): Highlight {
   return h;
 }
 
-/* ----- Particules ----- */
+/* ----- Particles ----- */
 
-/** Couleurs des particules (une par sorte de message). */
+/** Particle colors (one per message kind). */
 export type ParticleKind = "in" | "out" | "bcast" | "join" | "leave";
 
-/** Durée du trajet d'une particule (ms d'enregistrement : la relecture au ralenti les ralentit). */
+/** Particle travel time (recording ms: slow-motion replay slows them down). */
 export const FLIGHT_MS: Record<ParticleKind, number> = { in: 450, out: 450, bcast: 750, join: 500, leave: 500 };
 const MAX_FLIGHT_MS = 750;
 const PULSE_MS = 700;
 const TRIGGER_PULSE_MS = 1_500;
 
 export interface Particles {
-  /** traînées, par sorte : x0, y0, x1, y1 à la suite (coordonnées de la carte) */
+  /** trails, per kind: x0, y0, x1, y1 in a row (map coordinates) */
   streaks: Record<ParticleKind, number[]>;
-  /** poids de chaque traînée, par sorte, même ordre (messages ou livraisons représentés ; 1 en général) */
+  /** weight of each trail, per kind, same order (messages or deliveries represented; usually 1) */
   heavy: Record<ParticleKind, number[]>;
-  /** anneaux qui s'élargissent : x, y, avancement (0 → 1), sorte */
+  /** expanding rings: x, y, progress (0 → 1), kind */
   pulses: { x: number; y: number; p: number; kind: "wire" | "connect" | "disconnect" | "trigger" }[];
-  /** true : trop de livraisons, une particule par grappe au lieu d'une par destinataire */
+  /** true: too many deliveries, one particle per cluster instead of one per recipient */
   grouped: boolean;
-  /** nombre de particules */
+  /** number of particles */
   count: number;
-  /** livraisons en vol (ce qui décide du mode regroupé) */
+  /** deliveries in flight (what decides grouped mode) */
   load: number;
 }
 
 export interface ParticleOptions {
-  /** au-delà de ce nombre de livraisons en vol : une particule par grappe (défaut 2 500) */
+  /** above this number of deliveries in flight: one particle per cluster (default 2,500) */
   budget?: number;
-  /** au-delà de ce nombre de destinataires, une diffusion part vers les grappes (défaut 60) */
+  /** above this number of recipients, a broadcast goes to the clusters (default 60) */
   perEventMax?: number;
-  /** imposer le mode (hystérésis tenue par l'appelant) */
+  /** force the mode (hysteresis kept by the caller) */
   grouped?: boolean;
 }
 
-/** Au-delà de ce nombre de livraisons en vol : mode regroupé. */
+/** Above this number of deliveries in flight: grouped mode. */
 export const PARTICLE_BUDGET = 2_500;
 
-/** cible d'une diffusion à tout l'espace */
-const ALL = "\u0000tous";
+/** target of a broadcast to the whole space */
+const ALL = "\u0000all";
 /**
- * Une diffusion à un groupe de fond (ou à tout l'espace) : au plus autant de particules, vers des
- * destinataires qui changent d'un message à l'autre ; chacune grossit selon ce qu'elle représente.
+ * A broadcast to a background group (or to the whole space): at most this many particles, towards
+ * recipients that change from one message to the next; each one grows with what it represents.
  */
 const SAMPLE = 8;
 
-/** Tranche de regroupement des particules quand il y en a trop (ms). */
+/** Particle grouping slice when there are too many (ms). */
 const BUCKET_MS = 150;
 
 /**
- * Particules des messages en vol à l'instant `T` : un message parti à `t` est à l'avancement
- * (T - t) / durée de son trajet. Joueur → serveur pour un message reçu, serveur → joueur pour un
- * envoi direct, serveur → grappe → chaque destinataire pour une diffusion (le trajet de
- * l'émetteur vers le serveur est celui du message reçu qui l'a causée).
- * Trop de livraisons en vol (`budget`) : une particule par grappe et par tranche de 150 ms, plus
- * grosse selon le nombre de messages qu'elle représente.
- * Fonction pure de `T` : identique en direct, en pause (particules figées) et en relecture.
+ * Particles of the messages in flight at time `T`: a message sent at `t` is at progress
+ * (T - t) / its travel time. Player → server for a received message, server → player for a
+ * direct send, server → cluster → each recipient for a broadcast (the path from the
+ * sender to the server is that of the received message that caused it).
+ * Too many deliveries in flight (`budget`): one particle per cluster and per 150 ms slice, bigger
+ * according to the number of messages it represents.
+ * Pure function of `T`: identical live, paused (frozen particles) and in replay.
  */
 export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, options: ParticleOptions = {}): Particles {
   const res: Particles = { streaks: { in: [], out: [], bcast: [], join: [], leave: [] }, heavy: { in: [], out: [], bcast: [], join: [], leave: [] }, pulses: [], grouped: false, count: 0, load: 0 };
@@ -426,7 +426,7 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
   const flightStart = indexAt(events, T - MAX_FLIGHT_MS);
   const perEventMax = options.perEventMax ?? 60;
 
-  // Livraisons en vol : décide une particule par destinataire ou par grappe.
+  // Deliveries in flight: decides one particle per recipient or per cluster.
   let deliveries = 0;
   for (let i = flightStart; i < end; i++) {
     const e = events[i];
@@ -437,7 +437,7 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
   const grouped = (res.grouped = options.grouped ?? deliveries > (options.budget ?? PARTICLE_BUDGET));
 
   const S = L.server;
-  /** mode regroupé : rafales par grappe et par tranche */
+  /** grouped mode: bursts per cluster and per slice */
   const bursts = new Map<string, { kind: ParticleKind; path: Point[]; t: number; w: number }>();
   const burst = (kind: ParticleKind, to: string, path: Point[], t: number, w: number) => {
     const b0 = Math.floor(t / BUCKET_MS) * BUCKET_MS;
@@ -446,7 +446,7 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
     if (b) b.w += w;
     else bursts.set(key, { kind, path, t: b0, w });
   };
-  /** point de départ d'un client en mode regroupé : sa grappe */
+  /** starting point of a client in grouped mode: its cluster */
   const spotOf = (sid: string): [string, Point] | undefined => {
     const g = L.host.get(sid);
     if (g) return [g, L.groups.get(g)!];
@@ -476,7 +476,7 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
       case "bcast": {
         const q = age / FLIGHT_MS.bcast;
         if (q >= 1) break;
-        // Sans groupe : tout l'espace, c'est-à-dire tous les clients.
+        // No group: the whole space, i.e. every client.
         const targets = e.groups.length ? e.groups : [ALL];
         const many = grouped || e.n > perEventMax;
         const w = Math.max(1, e.n / targets.length);
@@ -489,7 +489,7 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
         }
         const seen = new Set<string>();
         for (const g of targets) {
-          // Room privée : le message va droit au joueur, comme un envoi direct.
+          // Private room: the message goes straight to the player, like a direct send.
           const inbox = L.inboxes.get(g);
           const direct = inbox !== undefined ? L.clients.get(inbox) : L.groups.has(g) ? undefined : L.clients.get(g);
           if (direct) {
@@ -513,7 +513,7 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
             }
             continue;
           }
-          // Groupe de fond ou tout l'espace : vers chaque membre, ou vers un échantillon s'il y en a trop.
+          // Background group or whole space: to each member, or to a sample if there are too many.
           const members = g === ALL ? [...L.clients.keys()] : (L.members.get(g) ?? []);
           if (!many && members.length <= SAMPLE) {
             for (const sid of members) {
@@ -556,10 +556,10 @@ export function particles(events: readonly ObsEvent[], T: number, L: MapLayout, 
   return res;
 }
 
-/** Longueur de la traînée, en part du trajet. */
+/** Trail length, as a share of the path. */
 const TAIL = 0.12;
 
-/** Ajoute la traînée d'une particule à l'avancement `p` (0 → 1) le long d'un trajet, avec son poids. */
+/** Adds a particle's trail at progress `p` (0 → 1) along a path, with its weight. */
 function streak(res: Particles, kind: ParticleKind, path: Point[], p: number, weight = 1) {
   if (p < 0 || p >= 1) return;
   const a = along(path, Math.max(0, p - TAIL));
@@ -568,7 +568,7 @@ function streak(res: Particles, kind: ParticleKind, path: Point[], p: number, we
   res.heavy[kind].push(weight);
 }
 
-/** Point à l'avancement `p` d'un trajet, chaque segment prenant une part égale du temps. */
+/** Point at progress `p` along a path, each segment taking an equal share of the time. */
 function along(path: Point[], p: number): Point {
   const segs = path.length - 1;
   const f = Math.min(segs - 1e-9, p * segs);
@@ -579,23 +579,23 @@ function along(path: Point[], p: number): Point {
   return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u };
 }
 
-/* ----- Trafic agrégé ----- */
+/* ----- Aggregated traffic ----- */
 
-/** Trafic agrégé : par client (vers et depuis le serveur) et par groupe (diffusions). */
+/** Aggregated traffic: per client (to and from the server) and per group (broadcasts). */
 export interface Traffic {
-  /** client → serveur */
+  /** client → server */
   up: Map<string, number>;
-  /** serveur → client (envois directs) */
+  /** server → client (direct sends) */
   down: Map<string, number>;
-  /** serveur → groupe (diffusions), en livraisons */
+  /** server → group (broadcasts), in deliveries */
   toGroup: Map<string, number>;
-  /** clients dont l'écriture sur le réseau a attendu */
+  /** clients whose network write had to wait */
   slow: Set<string>;
-  /** diffusions à tout l'espace, en livraisons */
+  /** broadcasts to the whole space, in deliveries */
   toAll: number;
 }
 
-/** Agrège les événements de ]t - windowMs, t] (`events` triés par heure). */
+/** Aggregates the events of ]t - windowMs, t] (`events` sorted by time). */
 export function traffic(events: readonly ObsEvent[], t: number, windowMs: number): Traffic {
   const tr: Traffic = { up: new Map(), down: new Map(), toGroup: new Map(), slow: new Set(), toAll: 0 };
   const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);

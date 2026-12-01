@@ -1,10 +1,10 @@
 /**
- * Coût réel du module, lu dans un profil CPU du serveur.
- * Plus fiable que la comparaison du CPU avec et sans module, faussée quand les bots
- * tournent sur la même machine.
+ * Actual cost of the module, read from a CPU profile of the server.
+ * More reliable than comparing CPU with and without the module, which is skewed when the bots
+ * run on the same machine.
  *
- *   npm run bench:server:profile     (Ctrl+C après ~30 s, bots lancés)
- *   npm run bench:profile            (lit le dernier profil du dossier prof/)
+ *   npm run bench:server:profile     (Ctrl+C after ~30 s, with bots running)
+ *   npm run bench:profile            (reads the latest profile in prof/)
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -16,7 +16,7 @@ interface CpuProfile { nodes: CpuNode[]; samples: number[]; timeDeltas: number[]
 const dir = process.argv[2] ?? "prof";
 const files = readdirSync(dir).filter((f) => f.endsWith(".cpuprofile"));
 if (files.length === 0) {
-  console.error(`Aucun profil dans ${dir}/ : lancez d'abord npm run bench:server:profile`);
+  console.error(`No profile in ${dir}/: run npm run bench:server:profile first`);
   process.exit(1);
 }
 const latest = files.sort((a, b) => statSync(join(dir, b)).mtimeMs - statSync(join(dir, a)).mtimeMs)[0];
@@ -41,7 +41,7 @@ profile.samples.forEach((id, i) => {
     if (isHttpClient(n)) sawHttp = true;
     if (isAdapter(n)) sawAdapter = true;
     if (isModule(n)) {
-      // Sous l'enveloppe de broadcast, le travail de Socket.IO n'est pas celui du module.
+      // Under the broadcast wrapper, Socket.IO's work is not the module's.
       if (!sawAdapter) moduleOwn += dt;
       return;
     }
@@ -49,9 +49,9 @@ profile.samples.forEach((id, i) => {
   if (sawHttp) httpSend += dt;
 });
 
-const pct = (x: number) => `${((x / total) * 100).toFixed(2)} % d'un cœur`;
-console.log(`profil : ${latest} (${(total / 1e6).toFixed(0)} s)`);
-console.log(`serveur occupé           : ${pct(total - idle)}`);
-console.log(`travail propre du module : ${pct(moduleOwn)}`);
-console.log(`envoi HTTP au collecteur : ${pct(httpSend)}`);
-console.log(`coût total du module     : ${pct(moduleOwn + httpSend)}`);
+const pct = (x: number) => `${((x / total) * 100).toFixed(2)}% of one core`;
+console.log(`profile: ${latest} (${(total / 1e6).toFixed(0)} s)`);
+console.log(`server busy              : ${pct(total - idle)}`);
+console.log(`module's own work        : ${pct(moduleOwn)}`);
+console.log(`HTTP send to collector   : ${pct(httpSend)}`);
+console.log(`total module cost        : ${pct(moduleOwn + httpSend)}`);
