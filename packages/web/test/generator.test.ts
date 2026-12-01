@@ -18,7 +18,7 @@ describe("faux jeu au format v1", () => {
     for (const k of ["connect", "join", "in", "out", "bcast", "leave", "wire"]) expect(kinds.has(k as ObsEvent["k"]), k).toBe(true);
     const last = batches.findLast((b) => b.counters)!.counters!;
     expect(last.players).toBe(20);
-    expect(last.groups).toBeLessThanOrEqual(4);
+    expect(last.groups).toBeLessThanOrEqual(6); // 4 groupes de jeu + 2 équipes
     // ~1 message par joueur et par seconde
     const inbound = events.filter((e) => e.k === "in").length / 60;
     expect(inbound).toBeGreaterThan(12);
@@ -47,7 +47,8 @@ describe("faux jeu au format v1", () => {
     const perSecond = events.length / 10;
     expect(perSecond).toBeGreaterThan(1_500);
     expect(perSecond).toBeLessThan(3_500);
-    expect(batches.findLast((b) => b.counters)!.counters!.groups).toBe(100);
+    // 100 groupes de jeu + 15 équipes
+    expect(batches.findLast((b) => b.counters)!.counters!.groups).toBe(115);
   });
 
   test("déterministe ; déclenchement au lot suivant", () => {
