@@ -25,6 +25,8 @@ import { observe } from "../packages/agent/src/index.js";
 const PORT = Number(process.env.PORT ?? 3000);
 const ROOMS = Number(process.env.ROOMS ?? 100);
 const TICK_MS = Number(process.env.TICK_MS ?? 1000);
+/** équipes : rooms transversales (un joueur sur trois environ, en plus de sa room) ; 0 = aucune */
+const TEAMS = Number(process.env.TEAMS ?? 0);
 // --plain : le jeu n'appelle pas observe() (utilisé avec le chargement au démarrage).
 const PLAIN = process.argv.includes("--plain");
 const OBSERVE = !PLAIN && !process.argv.includes("--no-observe");
@@ -68,6 +70,10 @@ io.on("connection", (socket) => {
   let room = String(socket.handshake.query.room ?? "room-0");
   socket.data.name = name;
   socket.join(room);
+  // Équipe : room partagée par des joueurs de rooms différentes (carte : groupes communs).
+  const num = Number(name.replace(/\D/g, "")) || 0;
+  const team = TEAMS > 0 && num % 3 === 0 ? `team-${Math.floor(num / 3) % TEAMS}` : undefined;
+  if (team) socket.join(team);
 
   // Déplacement : relayé aux autres joueurs de la room (socket.to → émetteur exclu).
   let kicked = false;
@@ -81,9 +87,11 @@ io.on("connection", (socket) => {
     socket.to(room).emit("state", { id: socket.id, ...pos, t: Date.now() });
   });
 
-  // Chat : diffusé à toute la room depuis le serveur, avec accusé de réception.
+  // Chat : diffusé à toute la room depuis le serveur, avec accusé de réception ; un message sur
+  // deux d'un joueur d'équipe va à son équipe.
+  let chats = 0;
   socket.on("chat", (text: string, ack?: (r: string) => void) => {
-    io.to(room).emit("chat", { from: name, text });
+    io.to(team && ++chats % 2 === 0 ? team : room).emit("chat", { from: name, text });
     ack?.("ok");
   });
 
