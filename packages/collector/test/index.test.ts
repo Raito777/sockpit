@@ -44,6 +44,22 @@ test("une ligne par événement, avec ses champs", () => {
   }
 });
 
+test("relecture : lots reconstitués à partir des événements rangés, sans perte", () => {
+  const { store, id } = filled();
+  try {
+    const original = scenario();
+    const replayed = store.replay(id);
+    assert.deepEqual(replayed.flatMap((b) => b.events), original.flatMap((b) => b.events), "mêmes événements, dans l'ordre");
+    assert.deepEqual(replayed.find((b) => b.snapshot)!.snapshot, original[0].snapshot);
+    const counters = replayed.find((b) => b.counters)!.counters!;
+    assert.deepEqual(counters, original[1].counters);
+    assert.deepEqual(replayed.map((b) => b.seq), replayed.map((_, i) => i));
+    assert.equal((store.db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('batches') WHERE name = 'body'").get() as { n: number }).n, 0, "pas de lots bruts");
+  } finally {
+    store.close();
+  }
+});
+
 test("appartenances reconstituées : instantané, entrées et sorties vues, sorties sans entrée", () => {
   const { store, id } = filled();
   try {
@@ -147,7 +163,10 @@ test("conversion d'un fichier de la version précédente (lots seulement)", () =
     assert.equal((store.db.prepare("SELECT count(*) AS n FROM memberships WHERE session_id = 1").get() as { n: number }).n, 6);
     assert.equal((store.summary(1) as { clients: number }).clients, 4);
     assert.equal((store.db.prepare("SELECT mode FROM batches LIMIT 1").get() as { mode: string }).mode, "detail");
-    assert.equal(store.bodies(1).length, 2, "relecture inchangée");
+    assert.equal(store.replay(1).flatMap((b) => b.events).length, 14, "relecture reconstituée");
+    assert.equal(store.backfillStep(), false);
+    assert.equal((store.db.prepare("SELECT count(*) AS n FROM pragma_table_xinfo('batches') WHERE name = 'body'").get() as { n: number }).n, 0,
+      "lots bruts supprimés une fois tout converti");
   } finally {
     store.close();
   }
@@ -177,7 +196,7 @@ test("export : un fichier autonome avec une seule session, sans les lots bruts",
     try {
       assert.deepEqual((x.prepare("SELECT id FROM sessions").all() as { id: number }[]).map((r) => r.id), [s.id]);
       assert.equal((x.prepare("SELECT count(*) AS n FROM events").get() as { n: number }).n, 14);
-      assert.equal((x.prepare("SELECT count(*) AS n FROM batches").get() as { n: number }).n, 0);
+      assert.equal((x.prepare("SELECT count(*) AS n FROM batches").get() as { n: number }).n, 2, "une ligne par lot reçu");
       assert.equal((x.prepare("SELECT id FROM last_session").get() as { id: number }).id, s.id);
       assert.ok((x.prepare("SELECT summary FROM sessions").get() as { summary: string }).summary);
       assert.equal((x.prepare("SELECT count(*) AS n FROM deliveries WHERE ev = 'tick'").get() as { n: number }).n, 2);

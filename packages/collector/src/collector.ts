@@ -309,9 +309,9 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const id = (req.params as { id: number }).id;
     const session = store.get(id);
     if (!session) return reply.code(404).send({ error: "session inconnue" });
-    // Lots gardés en JSON : assemblés sans les relire.
-    const body = `{"session":${JSON.stringify(session)},"batches":[${store.bodies(id).join(",")}]}`;
-    return reply.type("application/json").send(body);
+    if (!session.indexed) return reply.code(409).send({ error: "session en cours de conversion : réessayer dans un instant" });
+    // Lots reconstitués à partir des événements rangés (les lots bruts ne sont pas gardés).
+    return reply.type("application/json").send(JSON.stringify({ session, batches: store.replay(id) }));
   });
 
   app.get("/api/sessions/:id/summary", {
@@ -325,7 +325,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   });
 
   app.get("/api/sessions/:id/export", {
-    schema: { params: Id, querystring: Type.Object({ batches: Type.Optional(Type.Boolean()) }) },
+    schema: { params: Id },
   }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
     const s = store.get(id);
@@ -334,7 +334,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const dir = await mkdtemp(join(tmpdir(), "sockpit-export-"));
     const file = join(dir, "session.db");
     try {
-      store.exportSession(id, file, (req.query as { batches?: boolean }).batches === true);
+      store.exportSession(id, file);
     } catch (err) {
       await rm(dir, { recursive: true, force: true });
       throw err;

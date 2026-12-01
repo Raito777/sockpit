@@ -37,8 +37,9 @@ test("figer la boîte noire : une session terminée avec les lots des dernières
     assert.equal(s.events, 10);
     assert.ok(s.endedAt);
     const full = (await api("GET", `/api/sessions/${s.id}`)).json() as { session: SessionInfo; batches: Batch[] };
-    assert.deepEqual(full.batches.map((b) => b.seq), [0, 1, 2, 3, 4], "lots intacts, dans l'ordre");
+    assert.equal(full.batches.flatMap((b) => b.events).length, 10, "lots reconstitués : tous les événements");
     assert.equal(full.batches[0].events[0].k, "in");
+    assert.deepEqual(full.batches.map((b) => b.seq), full.batches.map((_, i) => i), "numéros suivis, sans trou");
   } finally {
     await c.close();
   }

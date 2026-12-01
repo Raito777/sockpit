@@ -3,7 +3,8 @@
  *
  * Le fichier doit pouvoir être donné tel quel à une personne ou à une IA : il se décrit lui-même
  * (`sockpit_readme`, `sockpit_columns`, `meta`), et ses événements sont rangés une ligne par
- * événement, avec des index (`events`). Les lots bruts (`batches`) restent pour la relecture.
+ * événement, avec des index (`events`). Les lots du module ne sont pas gardés tels quels : la relecture
+ * dans la page les reconstitue (`SessionStore.replay`). `batches` ne garde qu'une ligne par lot reçu.
  */
 
 import { BcastSchema, DisconnectSchema, FORMAT_VERSION, InSchema, OutSchema, TriggerSchema, WireSchema } from "@sockpit/protocol";
@@ -31,8 +32,7 @@ CREATE TABLE IF NOT EXISTS batches (
   at INTEGER NOT NULL,
   agent TEXT NOT NULL,
   seq INTEGER NOT NULL,
-  events INTEGER NOT NULL,
-  body TEXT NOT NULL
+  events INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS batches_by_session ON batches(session_id, at);
 
@@ -312,8 +312,8 @@ SELECT time, sid, wait_ms, packets FROM events WHERE session_id = (SELECT id FRO
 \`memberships\` (qui était dans quel groupe, quand), \`clients\` (un joueur par ligne : connexion,
 déconnexion, nom), \`counters\` (messages et octets par type et par seconde, aussi en veille),
 \`agent_windows\` (par seconde : joueurs, groupes, coût du module, écritures retardées), \`snapshots\`
-(états complets : joueurs et groupes), \`session_agents\`, \`batches\` (lots bruts du module, format v1 en
-JSON, pour la relecture dans Sockpit ; absents d'un fichier exporté), \`meta\`, \`sockpit_columns\`.
+(états complets : joueurs et groupes), \`session_agents\`, \`batches\` (une ligne par lot reçu du module :
+veille ou détail, événements perdus), \`meta\`, \`sockpit_columns\`.
 Vues : \`session_overview\`, \`last_session\`, \`last_session_events\`, \`deliveries\`.
 `;
 
@@ -384,7 +384,9 @@ export const COLUMNS: [table: string, column: string, description: string, unit?
   ["agent_windows", "wire_unsent", "paquets jamais écrits (clients partis)"],
   ["batches", "mode", "watch (veille) ou detail"],
   ["batches", "dropped", "événements perdus par le module depuis le lot précédent"],
-  ["batches", "body", "lot brut du module (format v1, JSON)"],
+  ["batches", "at", "réception du lot par le collecteur", "ms depuis 1970 (UTC)"],
+  ["batches", "seq", "numéro du lot chez cet agent (un trou = lots perdus en route)"],
+  ["batches", "events", "événements dans le lot"],
   ["snapshots", "body", "état complet (JSON) : { t, namespaces: { <espace>: { sockets: [{ sid, label?, groups }] } } }"],
 ];
 

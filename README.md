@@ -28,7 +28,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les quatre paquets
-npm test            # 105 tests : format (4), module (44), collecteur (25, dont un de bout en bout et 3 en MCP), page (32, Vitest)
+npm test            # 106 tests : format (4), module (44), collecteur (26, dont un de bout en bout et 3 en MCP), page (32, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
 npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
 npm run dev         # la page en développement (Vite) : http://localhost:5173
@@ -53,9 +53,9 @@ Le collecteur enregistre des **sessions** dans un fichier SQLite (`node:sqlite`)
 | Bouton « ● Enregistrer », puis « ■ Arrêter » | de maintenant jusqu'à l'arrêt (10 minutes au plus) |
 | Automatique, à chaque déclenchement du module (erreur du jeu, `sockpit.trigger()`, anomalie, bouton « Déclencher ») | 30 s avant et 30 s après ; un déclenchement pendant ce temps prolonge la même session |
 
-Dans la page, la liste « Sessions enregistrées » ouvre une session : la frise couvre toute la session, et **▶ Lire** la rejoue au curseur, au ralenti ou en accéléré (× 0,25 à × 4), avec la console, la carte et le détail. La lecture marche aussi sur le direct mis en pause (elle rejoint le direct à la fin). Les sessions sont gardées 30 jours, 10 au plus (les plus anciennes partent à la fin de chaque nouvelle session). Taille : environ 41 Mo par minute avec 1 000 joueurs (lots bruts et événements rangés).
+Dans la page, la liste « Sessions enregistrées » ouvre une session : la frise couvre toute la session, et **▶ Lire** la rejoue au curseur, au ralenti ou en accéléré (× 0,25 à × 4), avec la console, la carte et le détail. La lecture marche aussi sur le direct mis en pause (elle rejoint le direct à la fin). Les sessions sont gardées 30 jours, 10 au plus (les plus anciennes partent à la fin de chaque nouvelle session). Taille : environ 24 Mo par minute avec 1 000 joueurs (événements rangés et leurs index ; les lots bruts du module ne sont pas gardés).
 
-API : `GET /api/sessions`, `GET /api/sessions/:id` (lots tels que le module les a envoyés), `GET /api/sessions/:id/summary` (résumé ; `?format=md` en Markdown), `GET /api/sessions/:id/export` (fichier SQLite de la session ; `?batches=true` avec les lots bruts), `POST /api/sessions/freeze?name=…&seconds=…`, `POST /api/sessions/record?name=…`, `POST /api/sessions/:id/stop`, `DELETE /api/sessions/:id`.
+API : `GET /api/sessions`, `GET /api/sessions/:id` (lots au format v1, reconstitués à partir des événements rangés), `GET /api/sessions/:id/summary` (résumé ; `?format=md` en Markdown), `GET /api/sessions/:id/export` (fichier SQLite de la session), `POST /api/sessions/freeze?name=…&seconds=…`, `POST /api/sessions/record?name=…`, `POST /api/sessions/:id/stop`, `DELETE /api/sessions/:id`.
 
 ### Faire analyser un enregistrement par une IA
 

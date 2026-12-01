@@ -7,8 +7,9 @@
  * - « déclenchement » : un événement `trigger` du module (erreur, appel du jeu, anomalie, bouton)
  *   enregistre les 30 s qui précèdent et les 30 s qui suivent.
  *
- * Chaque lot est gardé tel quel (`batches`, pour la relecture dans la page) et ses événements sont
- * rangés une ligne par événement (`events`), avec les compteurs, les instantanés et les agents. À la
+ * Les événements de chaque lot sont rangés une ligne par événement (`events`), avec les compteurs, les
+ * instantanés et les agents ; `batches` garde une ligne par lot reçu (veille, pertes). Les lots bruts ne
+ * sont pas gardés : la relecture dans la page les reconstitue (`replay`). À la
  * fin d'une session : appartenances aux groupes, joueurs et résumé (`derive.ts`). Le fichier se
  * décrit lui-même (`schema.ts`) : il peut être donné tel quel à une IA.
  */
@@ -59,6 +60,8 @@ export class SessionStore {
   private readonly st: Record<string, StatementSync>;
   /** transaction ouverte par l'écriture des lots, validée au plus tard après `commitMs` */
   private open = false;
+  /** fichier d'une version précédente : `batches.body` (lots bruts) existe encore, le temps de la conversion */
+  private hasBody: boolean;
   /** totaux des sessions créées depuis le lancement, tenus à jour à chaque lot */
   private readonly aggregates = new Map<number, Aggregate>();
   private commitTimer: ReturnType<typeof setTimeout> | undefined;
@@ -73,9 +76,12 @@ export class SessionStore {
     // Cache de 64 Mo : les pages des index restent en mémoire pendant un long enregistrement.
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -65536;");
     migrate(this.db);
+    this.hasBody = hasColumn(this.db, "batches", "body");
     this.st = {
       create: this.db.prepare("INSERT INTO sessions (name, kind, reason, started_at, until, origin) VALUES (?, ?, ?, ?, ?, ?)"),
-      append: this.db.prepare("INSERT INTO batches (session_id, at, agent, seq, events, body, mode, dropped) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+      append: this.db.prepare(this.hasBody
+        ? "INSERT INTO batches (session_id, at, agent, seq, events, mode, dropped, body) VALUES (?, ?, ?, ?, ?, ?, ?, '')"
+        : "INSERT INTO batches (session_id, at, agent, seq, events, mode, dropped) VALUES (?, ?, ?, ?, ?, ?, ?)"),
       count: this.db.prepare("UPDATE sessions SET batches = batches + 1, events = events + ? WHERE id = ?"),
       event: this.db.prepare(insertEvents(1)),
       events: this.db.prepare(insertEvents(EVENTS_PER_INSERT)),
@@ -92,14 +98,13 @@ export class SessionStore {
       get: this.db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`),
       list: this.db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions ORDER BY id DESC`),
       open: this.db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE ended_at IS NULL`),
-      bodies: this.db.prepare("SELECT body FROM batches WHERE session_id = ? ORDER BY at, rowid"),
       delete: this.db.prepare("DELETE FROM sessions WHERE id = ?"),
       old: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?"),
       overflow: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT -1 OFFSET ?"),
       setSummary: this.db.prepare("UPDATE sessions SET summary = ?, derived = 1 WHERE id = ?"),
       getSummary: this.db.prepare("SELECT summary FROM sessions WHERE id = ?"),
       pending: this.db.prepare("SELECT id, indexed_upto FROM sessions WHERE indexed = 0 ORDER BY id LIMIT 1"),
-      pendingBatches: this.db.prepare("SELECT rowid, at, body FROM batches WHERE session_id = ? AND rowid > ? ORDER BY rowid LIMIT ?"),
+      pendingBatches: this.db.prepare(this.hasBody ? "SELECT rowid, at, body FROM batches WHERE session_id = ? AND rowid > ? ORDER BY rowid LIMIT ?" : "SELECT 1 WHERE 0"),
       progress: this.db.prepare("UPDATE sessions SET indexed_upto = ? WHERE id = ?"),
       fillBatch: this.db.prepare("UPDATE batches SET mode = ?, dropped = ? WHERE rowid = ?"),
       indexedDone: this.db.prepare("UPDATE sessions SET indexed = 1 WHERE id = ?"),
@@ -159,7 +164,7 @@ export class SessionStore {
   }
 
   private appendOne(id: number, batch: Batch, at: number) {
-    this.st.append.run(id, at, batch.agent.id, batch.seq, batch.events.length, JSON.stringify(batch), batch.mode, batch.dropped);
+    this.st.append.run(id, at, batch.agent.id, batch.seq, batch.events.length, batch.mode, batch.dropped);
     this.st.count.run(batch.events.length, id);
     this.index(id, batch);
   }
@@ -250,7 +255,17 @@ export class SessionStore {
    */
   backfillStep(maxBatches = 40): boolean {
     const p = this.st.pending.get() as { id: number; indexed_upto: number } | undefined;
-    if (!p) return false;
+    if (!p) {
+      // Tout est converti : les lots bruts de l'ancien fichier ne servent plus, place rendue au disque.
+      if (this.hasBody) {
+        this.commit();
+        this.db.exec("ALTER TABLE batches DROP COLUMN body");
+        this.db.exec("VACUUM");
+        this.hasBody = false;
+        this.st.append = this.db.prepare("INSERT INTO batches (session_id, at, agent, seq, events, mode, dropped) VALUES (?, ?, ?, ?, ?, ?, ?)");
+      }
+      return false;
+    }
     const rows = this.st.pendingBatches.all(p.id, p.indexed_upto, maxBatches) as { rowid: number; at: number; body: string }[];
     this.transaction(() => {
       for (const r of rows) {
@@ -277,9 +292,69 @@ export class SessionStore {
     return (this.st.list.all() as unknown as Row[]).map(toInfo);
   }
 
-  /** Lots d'une session, en JSON déjà sérialisé (envoyés tels quels à la page). */
-  bodies(id: number): string[] {
-    return (this.st.bodies.all(id) as { body: string }[]).map((r) => r.body);
+  /**
+   * Lots au format v1 reconstitués pour la relecture dans la page : par agent, tranches de 100 ms
+   * (comme le module), avec instantanés, compteurs et événements perdus. Les événements sont
+   * exactement ceux reçus ; seul leur découpage en lots diffère.
+   */
+  replay(id: number): Batch[] {
+    this.commit();
+    const agents = new Map((this.db.prepare("SELECT agent, host, pid, lib FROM session_agents WHERE session_id = ?").all(id) as
+      { agent: string; host: string; pid: number; lib: string }[]).map((a) => [a.agent, { id: a.agent, host: a.host, pid: a.pid, lib: a.lib }]));
+    /** lots par agent et par tranche de 100 ms */
+    const slices = new Map<string, Batch>();
+    const slice = (agent: string, t: number): Batch => {
+      const at = Math.floor(t / 100) * 100 + 100;
+      const k = `${agent}\u0000${at}`;
+      let b = slices.get(k);
+      if (!b) {
+        const info = agents.get(agent) ?? { id: agent, host: "?", pid: 0, lib: "?" };
+        slices.set(k, b = { v: 1, agent: info, seq: 0, t: at, mode: "detail", dropped: 0, events: [] });
+      }
+      return b;
+    };
+    const scan = this.db.prepare(`SELECT t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name,
+      wait_ms, packets, unsent, reason, trigger_source, label FROM events WHERE session_id = ? ORDER BY t, id`);
+    const arrays = typeof (scan as { setReturnArrays?: unknown }).setReturnArrays === "function";
+    if (arrays) (scan as unknown as { setReturnArrays(on: boolean): void }).setReturnArrays(true);
+    // Événements dans l'ordre : le lot courant de chaque agent sert tant que la tranche ne change pas.
+    const current = new Map<string, Batch>();
+    for (const raw of scan.iterate(id) as Iterable<unknown>) {
+      const r = (arrays ? raw : Object.values(raw as object)) as Param[];
+      const agent = r[1] as string;
+      const t = r[0] as number;
+      let b = current.get(agent);
+      if (!b || t >= b.t || t < b.t - 100) current.set(agent, b = slice(agent, t));
+      b.events.push(eventFromRow(r));
+    }
+    for (const r of this.db.prepare("SELECT agent, t, body FROM snapshots WHERE session_id = ?").all(id) as { agent: string; t: number; body: string }[]) {
+      slice(r.agent, r.t).snapshot = JSON.parse(r.body) as Batch["snapshot"];
+    }
+    const types = this.db.prepare("SELECT dir, ev, n, bytes, deliveries FROM counters WHERE session_id = ? AND agent = ? AND t_from = ?");
+    for (const w of this.db.prepare("SELECT agent, t_from, t_to, mode, players, groups, cpu, shed, wire_delayed, wire_max_wait_ms, wire_unsent FROM agent_windows WHERE session_id = ?").all(id) as {
+      agent: string; t_from: number; t_to: number; mode: Batch["mode"]; players: number; groups: number; cpu: number | null; shed: string | null;
+      wire_delayed: number | null; wire_max_wait_ms: number | null; wire_unsent: number | null;
+    }[]) {
+      const b = slice(w.agent, w.t_to);
+      b.mode = w.mode;
+      b.counters = {
+        from: w.t_from, to: w.t_to, players: w.players, groups: w.groups,
+        types: (types.all(id, w.agent, w.t_from) as object[]).map((r) => ({ ...r })) as NonNullable<Batch["counters"]>["types"],
+        ...(w.wire_delayed !== null ? { wire: { delayed: w.wire_delayed, maxWaitMs: w.wire_max_wait_ms ?? 0, unsent: w.wire_unsent ?? 0 } } : {}),
+        ...(w.cpu !== null ? { load: { cpu: w.cpu, ...(w.shed ? { shed: JSON.parse(w.shed) as ("cause" | "wire")[] } : {}) } } : {}),
+      };
+    }
+    for (const r of this.db.prepare("SELECT agent, at, sum(dropped) AS dropped FROM batches WHERE session_id = ? AND dropped > 0 GROUP BY agent, at").all(id) as { agent: string; at: number; dropped: number }[]) {
+      slice(r.agent, r.at).dropped += r.dropped;
+    }
+    const out = [...slices.values()].sort((a, b) => a.t - b.t);
+    const seq = new Map<string, number>();
+    for (const b of out) {
+      const n = seq.get(b.agent.id) ?? 0;
+      b.seq = n;
+      seq.set(b.agent.id, n + 1);
+    }
+    return out;
   }
 
   delete(id: number): boolean {
@@ -297,11 +372,8 @@ export class SessionStore {
     return ids.size;
   }
 
-  /**
-   * Fichier SQLite autonome avec une seule session (pour une IA) : mêmes tables, index et vues,
-   * description comprise. Les lots bruts ne sont copiés que si `withBatches`.
-   */
-  exportSession(id: number, target: string, withBatches = false) {
+  /** Fichier SQLite autonome avec une seule session (pour une IA) : mêmes tables, index et vues, description comprise. */
+  exportSession(id: number, target: string) {
     const s = this.get(id);
     if (!s) throw new Error("session inconnue");
     if (s.endedAt !== null && s.indexed) this.summary(id); // résumé présent
@@ -317,7 +389,7 @@ export class SessionStore {
       out.exec("PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;");
       migrate(out);
       out.prepare("ATTACH DATABASE ? AS src").run(source);
-      const tables = ["sessions", "events", "counters", "agent_windows", "session_agents", "snapshots", "clients", "memberships", ...(withBatches ? ["batches"] : [])];
+      const tables = ["sessions", "events", "counters", "agent_windows", "session_agents", "snapshots", "clients", "memberships", "batches"];
       out.exec("BEGIN");
       for (const t of tables) {
         const cols = (out.prepare(`SELECT name FROM pragma_table_xinfo('${t}') WHERE hidden = 0`).all() as { name: string }[]).map((c) => c.name).join(", ");
@@ -327,8 +399,8 @@ export class SessionStore {
         // Session en cours : résumé du moment.
         out.prepare("UPDATE sessions SET summary = ? WHERE id = ?").run(JSON.stringify(this.summary(id)), id);
       }
-      out.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('exported_at', ?), ('exported_session', ?), ('batches_included', ?)")
-        .run(new Date().toISOString(), String(id), withBatches ? "1" : "0");
+      out.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('exported_at', ?), ('exported_session', ?)")
+        .run(new Date().toISOString(), String(id));
       out.exec("COMMIT");
       out.exec("DETACH DATABASE src");
     } finally {
@@ -350,8 +422,7 @@ function migrate(db: DatabaseSync) {
   const hadSessions = (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").get() as { n: number }).n > 0;
   db.exec(DDL);
   for (const c of ADDED_COLUMNS) {
-    const has = (db.prepare(`SELECT count(*) AS n FROM pragma_table_xinfo('${c.table}') WHERE name = ?`).get(c.column) as { n: number }).n > 0;
-    if (!has) db.exec(`ALTER TABLE ${c.table} ADD COLUMN ${c.ddl}`);
+    if (!hasColumn(db, c.table, c.column)) db.exec(`ALTER TABLE ${c.table} ADD COLUMN ${c.ddl}`);
   }
   if (hadSessions && version < 2) {
     // Fichier d'une version précédente : ses sessions n'ont que des lots, à ranger en arrière-plan.
@@ -374,6 +445,34 @@ const EVENTS_PER_INSERT = 64;
 
 const insertEvents = (rows: number) => `INSERT INTO events (session_id, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded,
   recipients, group_name, wait_ms, packets, unsent, reason, trigger_source, label) VALUES ${Array(rows).fill(`(${Array(21).fill("?").join(", ")})`).join(", ")}`;
+
+function hasColumn(db: DatabaseSync, table: string, column: string): boolean {
+  return (db.prepare(`SELECT count(*) AS n FROM pragma_table_xinfo('${table}') WHERE name = ?`).get(column) as { n: number }).n > 0;
+}
+
+/** L'inverse de `eventRow` : l'événement du format v1 rangé dans une ligne de `events` (sans `session_id`). */
+function eventFromRow(r: Param[]): ObsEvent {
+  // t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name,
+  // wait_ms, packets, unsent, reason, trigger_source, label
+  // Objets construits champ par champ (des millions par session : pas de décomposition `...`).
+  const e: Record<string, unknown> = { k: r[2], t: r[0] };
+  switch (r[2]) {
+    case "connect": e.ns = r[3]; e.sid = r[4]; if (r[19] !== null) e.label = r[19]; break;
+    case "disconnect": e.ns = r[3]; e.sid = r[4]; e.reason = r[17]; if (r[16] !== null) e.unsent = r[16]; break;
+    case "join": case "leave": e.ns = r[3]; e.sid = r[4]; e.group = r[13]; if (r[8] !== null) e.cause = r[8]; break;
+    case "in": e.ns = r[3]; e.sid = r[4]; if (r[5] !== null) e.ev = r[5]; e.bytes = r[6]; if (r[7] !== null) e.id = r[7]; break;
+    case "out": e.ns = r[3]; e.sid = r[4]; if (r[5] !== null) e.ev = r[5]; e.bytes = r[6]; if (r[8] !== null) e.cause = r[8]; break;
+    case "bcast":
+      e.ns = r[3]; e.from = r[9]; e.groups = JSON.parse(r[10] as string); e.except = JSON.parse(r[11] as string);
+      if (r[5] !== null) e.ev = r[5];
+      e.bytes = r[6]; e.n = r[12];
+      if (r[8] !== null) e.cause = r[8];
+      break;
+    case "wire": e.ns = r[3]; e.sid = r[4]; e.packets = r[15]; e.waitMs = r[14]; break;
+    default: e.source = r[18]; e.reason = r[17];
+  }
+  return e as unknown as ObsEvent;
+}
 
 /** Ce que les totaux d'une session retiennent d'un événement. */
 function aggregateRow(agent: string, e: ObsEvent) {
