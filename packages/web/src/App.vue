@@ -105,6 +105,7 @@ function toggleKind(k: (typeof KINDS)[number]) {
       :sessions="s.sessions.value"
       :current="s.currentSession.value"
       :recording="s.recordingSession.value"
+      :storage="s.storage.value"
       @freeze="s.freeze()"
       @record="s.startRecording()"
       @stop="s.stopRecording()"
@@ -136,7 +137,17 @@ function toggleKind(k: (typeof KINDS)[number]) {
         @select="s.select"
       />
       <div class="side">
-        <NetworkMap :recording="s.recording.value" :version="s.version.value" :cursor="s.cursor.value" :selected="s.selected.value" @select-client="(sid) => (s.filter.client = sid)" />
+        <NetworkMap
+          :recording="s.recording.value"
+          :version="s.version.value"
+          :cursor="s.cursor.value"
+          :selected="s.selected.value"
+          :live="s.live.value"
+          :playing="s.playing.value"
+          :speed="s.speed.value"
+          @select-client="(sid) => (s.filter.client = sid)"
+          @select-group="(g) => (s.filter.group = g)"
+        />
         <EventDetail :event="s.selected.value" :recording="s.recording.value" :version="s.version.value" @select="s.select" />
       </div>
     </main>
