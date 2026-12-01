@@ -28,7 +28,10 @@ export function resolveSession(store: SessionStore, ref: number | string | undef
  */
 export function parseTime(store: SessionStore, sessionId: number, value: string | number): number {
   const s = store.get(sessionId)!;
-  if (typeof value === "number") return value < 1e11 ? s.startedAt + value * 1000 : value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new QueryError(`heure illisible : ${value}`);
+    return value < 1e11 ? s.startedAt + value * 1000 : value;
+  }
   const v = value.trim();
   if (/^\+\d+(\.\d+)?$/.test(v)) return s.startedAt + Number(v.slice(1)) * 1000;
   if (/^\d{10,}$/.test(v)) return Number(v);
@@ -151,6 +154,8 @@ export function trace(store: SessionStore, sessionRef: number | string | undefin
 
 interface Membership { group_name: string; from_t: number; from_exact: number; to_t: number | null; to_exact: number }
 
+const STATUS_RANK: Record<string, number> = { delivered: 7, delivered_late: 6, never_written: 5, excluded: 4, not_targeted: 3, disconnected: 3, unknown_membership: 2, not_sent: 1 };
+
 /**
  * « Pourquoi ce client n'a-t-il pas reçu tel message vers telle heure ? » : chaque envoi du
  * message autour de cette heure, et pour chacun, si le client était visé et pourquoi.
@@ -176,84 +181,113 @@ export function whyNotReceived(store: SessionStore, args: { session?: number | s
   const memberships = db.prepare(`SELECT group_name, from_t, from_exact, to_t, to_exact FROM memberships
     WHERE session_id = ? AND agent = ? AND ns = ? AND sid = ? ORDER BY from_t`);
   const groupsAt = (ms: Membership[], t: number) => ms.filter((m) => m.from_t <= t && (m.to_t === null || m.to_t > t));
-  const leaveCause = db.prepare(`SELECT l.t, l.cause, c.sid AS by_sid, c.ev AS by_ev, c.id AS by_event FROM events l
+  /** sortie d'un groupe et le message qui l'a provoquée */
+  const leaveCause = db.prepare(`SELECT l.id, l.cause, c.sid AS by_sid, c.ev AS by_ev, c.id AS by_event FROM events l
     LEFT JOIN events c ON c.session_id = l.session_id AND c.agent = l.agent AND c.msg_id = l.cause
     WHERE l.session_id = ? AND l.agent = ? AND l.ns = ? AND l.sid = ? AND l.group_name = ? AND l.kind = 'leave' AND l.t = ?`);
+  const causeOf = db.prepare("SELECT sid, ev FROM events WHERE session_id = ? AND agent = ? AND msg_id = ?");
+  const describeExit = (agent: string, ns: string, sid: string, m: Membership, disconnectedAt: number | null): string => {
+    if (m.to_t === disconnectedAt) return `sorti de ${m.group_name} à sa déconnexion, ${iso(m.to_t)}`;
+    if (!m.to_exact) return `sorti de ${m.group_name} au plus tard à ${iso(m.to_t)} (sortie non vue, constatée par un instantané)`;
+    const l = leaveCause.get(sessionId, agent, ns, sid, m.group_name, m.to_t!) as { id: number; by_sid: string | null; by_ev: string | null; by_event: number | null; cause: number | null } | undefined;
+    if (!l) return `sorti de ${m.group_name} à ${iso(m.to_t)} (déconnexion)`;
+    const by = l.by_ev ? ` — provoqué par le traitement du message « ${l.by_ev} » de ${l.by_sid === sid ? "ce client lui-même" : l.by_sid} (événement ${l.by_event})` : l.cause == null ? " — hors du traitement d'un message (minuterie, autre code du serveur)" : "";
+    return `a quitté ${m.group_name} à ${iso(m.to_t)} (événement ${l.id})${by}`;
+  };
 
   const results: Record<string, unknown>[] = [];
-  let verdict = "not_sent";
-  const rank: Record<string, number> = { delivered: 6, delivered_late: 5, excluded: 4, not_targeted: 3, disconnected: 3, unknown_membership: 2, not_sent: 1 };
-  const setVerdict = (v: string) => { if ((rank[v] ?? 0) > (rank[verdict] ?? 0)) verdict = v; };
+  let skipped = 0;
 
   for (const c of found) {
     const who = c.label ? `${c.sid} (${c.label})` : c.sid;
     const ms = memberships.all(sessionId, c.agent, c.ns, c.sid) as unknown as Membership[];
+    const ownGroups = new Set(ms.map((m) => m.group_name));
     const connectedAtT = (t: number) => (c.connected_at === null || c.connected_at <= t) && (c.disconnected_at === null || c.disconnected_at > t);
-    if (c.disconnected_at !== null && c.disconnected_at <= t1) lines.push(`${who} s'est déconnecté à ${iso(c.disconnected_at)} (${c.disconnect_reason ?? "raison inconnue"})${c.unsent ? `, ${c.unsent} paquet(s) jamais écrits` : ""}`);
+    if (c.disconnected_at !== null && c.disconnected_at <= t1) lines.push(`${who} s'est déconnecté à ${iso(c.disconnected_at)} (${c.disconnect_reason ?? "raison inconnue"})${c.unsent ? `, ${c.unsent} paquet(s) jamais écrits sur le réseau (restés dans sa file d'envoi)` : ""}`);
     if (c.connected_at !== null && c.connected_at >= t0) lines.push(`${who} s'est connecté à ${iso(c.connected_at)}`);
     const known = ms.length > 0;
     const g = groupsAt(ms, at);
     lines.push(known
       ? `groupes de ${who} à ${iso(at)} : ${g.length ? g.map((m) => m.group_name + (m.from_exact ? "" : " (entrée non vue)")).join(", ") : "aucun"}`
       : `groupes de ${who} inconnus : aucun instantané ni entrée dans un groupe enregistré pour ce client`);
-    for (const m of ms) {
-      if (m.to_t !== null && m.to_exact && m.to_t >= t0 && m.to_t <= t1) {
-        const l = leaveCause.get(sessionId, c.agent, c.ns, c.sid, m.group_name, m.to_t) as { by_sid: string | null; by_ev: string | null; by_event: number | null; cause: number | null } | undefined;
-        const why = l?.by_ev ? ` — provoqué par le message « ${l.by_ev} » de ${l.by_sid} (événement ${l.by_event})` : l ? "" : " (déconnexion)";
-        lines.push(`${who} a quitté ${m.group_name} à ${iso(m.to_t)}${why}`);
-      }
-      if (m.from_exact && m.from_t >= t0 && m.from_t <= t1) lines.push(`${who} est entré dans ${m.group_name} à ${iso(m.from_t)}`);
+    // Sorties de groupe : la dernière avant ce moment pour chaque groupe quitté, et celles de la fenêtre.
+    const current = new Set(g.map((m) => m.group_name));
+    for (const group of ownGroups) {
+      const exits = ms.filter((m) => m.group_name === group && m.to_t !== null && m.to_t <= t1);
+      const last = exits.filter((m) => m.to_t! <= at).at(-1);
+      if (last && !current.has(group)) lines.push(`${who} ${describeExit(c.agent, c.ns, c.sid, last, c.disconnected_at)}`);
+      for (const m of exits) if (m !== last && m.to_t! >= t0) lines.push(`${who} ${describeExit(c.agent, c.ns, c.sid, m, c.disconnected_at)}`);
+      for (const m of ms) if (m.group_name === group && m.from_exact && m.from_t >= t0 && m.from_t <= t1) lines.push(`${who} est entré dans ${group} à ${iso(m.from_t)}`);
+    }
+
+    // Paquets jamais écrits : les derniers envois à ce client avant son départ.
+    const neverWritten = new Set<number>();
+    if (c.unsent && c.disconnected_at !== null) {
+      const last = db.prepare(`SELECT event_id, t FROM deliveries WHERE session_id = ? AND agent = ? AND ns = ? AND recipient = ? AND t <= ? AND t >= ?
+        ORDER BY t DESC LIMIT ?`).all(sessionId, c.agent, c.ns, c.sid, c.disconnected_at, c.disconnected_at - 300_000, c.unsent) as { event_id: number; t: number }[];
+      for (const r of last) neverWritten.add(r.event_id);
+      if (last.length) lines.push(`les ${last.length} dernier(s) envoi(s) à ${who} avant son départ, depuis ${iso(last.at(-1)!.t)}, ne sont jamais partis : client qui ne lisait plus (lent ou bloqué)`);
     }
 
     const evClause = args.ev ? "AND ev = ?" : "";
     const evArgs = args.ev ? [args.ev] : [];
-    const direct = db.prepare(`SELECT id, t, ev, bytes FROM events WHERE session_id = ? AND agent = ? AND ns = ? AND kind = 'out' AND sid = ? AND t BETWEEN ? AND ? ${evClause} ORDER BY t LIMIT 50`)
+    const direct = db.prepare(`SELECT id, t, ev, bytes FROM events WHERE session_id = ? AND agent = ? AND ns = ? AND kind = 'out' AND sid = ? AND t BETWEEN ? AND ? ${evClause} ORDER BY t LIMIT 100`)
       .all(sessionId, c.agent, c.ns, c.sid, t0, t1, ...evArgs) as { id: number; t: number; ev: string; bytes: number }[];
     for (const d of direct) {
-      results.push({ event_id: d.id, time: iso(d.t), kind: "out", ev: d.ev, client: c.sid, status: "delivered", detail: "envoi direct à ce client" });
-      setVerdict("delivered");
+      const unsent = neverWritten.has(d.id);
+      results.push({ event_id: d.id, time: iso(d.t), kind: "out", ev: d.ev, bytes: d.bytes, client: c.sid,
+        status: unsent ? "never_written" : "delivered", detail: unsent ? "envoi direct, resté dans la file d'envoi : jamais écrit sur le réseau" : "envoi direct à ce client" });
     }
-    const bcasts = db.prepare(`SELECT id, t, ev, sender, targets, excluded, recipients FROM events WHERE session_id = ? AND agent = ? AND ns = ? AND kind = 'bcast'
-      AND t BETWEEN ? AND ? ${evClause} ORDER BY t LIMIT 200`).all(sessionId, c.agent, c.ns, t0, t1, ...evArgs) as { id: number; t: number; ev: string; sender: string; targets: string; excluded: string; recipients: number }[];
-    let skipped = 0;
+    const bcasts = db.prepare(`SELECT id, t, ev, sender, targets, excluded, recipients, cause FROM events WHERE session_id = ? AND agent = ? AND ns = ? AND kind = 'bcast'
+      AND t BETWEEN ? AND ? ${evClause} ORDER BY t LIMIT 2000`).all(sessionId, c.agent, c.ns, t0, t1, ...evArgs) as { id: number; t: number; ev: string; sender: string; targets: string; excluded: string; recipients: number; cause: number | null }[];
     for (const b of bcasts) {
       const targets = JSON.parse(b.targets) as string[];
       const excluded = JSON.parse(b.excluded) as string[];
       const mine = groupsAt(ms, b.t).map((m) => m.group_name);
-      const base = { event_id: b.id, time: iso(b.t), kind: "bcast", ev: b.ev, client: c.sid, targets: targets.length ? targets : "(tout l'espace)", excluded, recipients: b.recipients, sender: b.sender };
+      const base = { event_id: b.id, time: iso(b.t), kind: "bcast", ev: b.ev, client: c.sid, targets: targets.length ? targets : "(tout l'espace)", excluded, recipients: b.recipients, sender: b.sender, cause: b.cause };
       let status: string;
       let detail: string;
       if (!connectedAtT(b.t)) {
         status = "disconnected";
         detail = c.disconnected_at !== null && c.disconnected_at <= b.t ? "client déjà déconnecté" : "client pas encore connecté";
-      } else if (excluded.includes(c.sid) || excluded.some((x) => mine.includes(x))) {
+      } else if (excluded.includes(c.sid)) {
         status = "excluded";
-        detail = excluded.includes(c.sid) ? (b.sender === c.sid ? "exclu : c'est lui l'émetteur (socket.to(...) exclut l'émetteur)" : "exclu nommément par l'envoi") : `exclu par le groupe ${excluded.find((x) => mine.includes(x))}`;
+        const origin = b.cause != null ? (causeOf.get(sessionId, c.agent, b.cause) as { sid: string; ev: string } | undefined) : undefined;
+        detail = origin?.sid === c.sid
+          ? `exclu : envoi fait en réponse à son propre message « ${origin.ev} » (socket.to(...) exclut l'émetteur), comportement normal`
+          : b.sender === c.sid && b.cause == null
+            ? "exclu nommément par l'envoi (except) : ce n'est pas une réponse à un message de ce client (aucune cause), donc pas l'exclusion habituelle de l'émetteur ; Sockpit l'affiche comme émetteur parce qu'un seul client était exclu"
+            : "exclu nommément par l'envoi (except)";
+      } else if (excluded.some((x) => mine.includes(x))) {
+        status = "excluded";
+        detail = `exclu parce qu'il était dans le groupe exclu ${excluded.find((x) => mine.includes(x))}`;
       } else if (targets.length === 0 || targets.includes(c.sid) || targets.some((t) => mine.includes(t))) {
-        status = "delivered";
+        status = neverWritten.has(b.id) ? "never_written" : "delivered";
         detail = targets.length === 0 ? "diffusion à tout l'espace" : targets.includes(c.sid) ? "visé directement" : `membre de ${targets.filter((t) => mine.includes(t)).join(", ")}`;
+        if (status === "never_written") detail += " ; resté dans la file d'envoi : jamais écrit sur le réseau";
       } else if (!known) {
         status = "unknown_membership";
         detail = "visait des groupes ; ceux du client sont inconnus";
       } else {
         status = "not_targeted";
-        detail = `visait ${targets.join(", ")} ; le client était dans ${mine.length ? mine.join(", ") : "aucun groupe"}`;
+        const former = targets.filter((t) => ownGroups.has(t));
+        if (former.length === 0) { skipped++; continue; } // diffusion vers d'autres groupes : sans rapport
+        const m = ms.filter((x) => former.includes(x.group_name) && x.to_t !== null && x.to_t <= b.t).at(-1);
+        detail = m
+          ? `visait ${former.join(", ")}, dont le client était sorti à ${iso(m.to_t)}`
+          : `visait ${former.join(", ")}, où le client n'était pas encore entré`;
       }
-      setVerdict(status);
-      // Les diffusions qui ne le concernent pas sont nombreuses : on n'en garde que quelques-unes.
-      if (status === "not_targeted" && args.ev === undefined) { skipped++; continue; }
-      if (results.length < 60) results.push({ ...base, status, detail });
-      else skipped++;
+      results.push({ ...base, status, detail });
     }
-    if (skipped) lines.push(`${skipped} autre(s) diffusion(s) dans la fenêtre ne visaient pas ce client (ou au-delà de 60 lignes)`);
 
     const wire = db.prepare("SELECT t, wait_ms, packets FROM events WHERE session_id = ? AND agent = ? AND ns = ? AND sid = ? AND kind = 'wire' AND t BETWEEN ? AND ? ORDER BY t")
       .all(sessionId, c.agent, c.ns, c.sid, t0 - 5000, t1 + 5000) as { t: number; wait_ms: number; packets: number }[];
     if (wire.length) {
-      lines.push(`écriture sur le réseau retardée pour ce client : ${wire.map((x) => `${iso(x.t)} (${Math.round(x.wait_ms)} ms, ${x.packets} paquets)`).join(" ; ")} — client lent ou réseau saturé`);
-      if (verdict === "delivered") verdict = "delivered_late";
+      lines.push(`écriture sur le réseau retardée pour ce client : ${wire.slice(0, 10).map((x) => `${iso(x.t)} (${Math.round(x.wait_ms)} ms, ${x.packets} paquets)`).join(" ; ")} — client lent ou réseau saturé`);
+      for (const r of results) if (r.status === "delivered") r.status = "delivered_late";
     }
   }
+  if (skipped) lines.push(`${skipped} autre(s) diffusion(s) dans la fenêtre visaient des groupes où ce client n'a jamais été : sans rapport, non listées`);
 
   if (results.length === 0) {
     if (args.ev) {
@@ -271,6 +305,13 @@ export function whyNotReceived(store: SessionStore, args: { session?: number | s
     }
   }
 
+  // Verdict : le meilleur sort parmi les envois examinés ; les plus parlants en premier.
+  let verdict = "not_sent";
+  for (const r of results) if ((STATUS_RANK[r.status as string] ?? 0) > (STATUS_RANK[verdict] ?? 0)) verdict = r.status as string;
+  results.sort((x, y) => (STATUS_RANK[y.status as string] ?? 0) - (STATUS_RANK[x.status as string] ?? 0) || String(x.time).localeCompare(String(y.time)));
+  const shown = results.slice(0, 60);
+  if (results.length > shown.length) lines.push(`${results.length - shown.length} envoi(s) de plus non listés (réduire window_s ou préciser ev)`);
+
   // Ce qui peut fausser la réponse.
   const caveats: string[] = [];
   const watch = db.prepare("SELECT count(*) AS n FROM batches WHERE session_id = ? AND mode = 'watch' AND at BETWEEN ? AND ?").get(sessionId, t0 - 1000, t1 + 1000) as { n: number };
@@ -286,13 +327,14 @@ export function whyNotReceived(store: SessionStore, args: { session?: number | s
   const VERDICT: Record<string, string> = {
     delivered: "reçu (écrit sur le réseau)",
     delivered_late: "reçu, mais en retard (écriture sur le réseau retardée)",
+    never_written: "pas reçu : envoyé, mais resté dans la file d'envoi du serveur (client qui ne lisait plus), jamais écrit sur le réseau",
     excluded: "pas reçu : exclu de l'envoi",
-    not_targeted: "pas reçu : le client n'était pas dans les groupes visés",
+    not_targeted: "pas reçu : le client n'était pas (ou plus) dans les groupes visés",
     disconnected: "pas reçu : client déconnecté",
     unknown_membership: "indéterminé : groupes du client inconnus",
     not_sent: "pas reçu : rien n'a été envoyé dans la fenêtre",
   };
-  return { session: sessionId, client: args.client, ev: args.ev ?? null, at: iso(at), window, verdict, verdict_text: VERDICT[verdict], explanation: lines, sends: results, caveats };
+  return { session: sessionId, client: args.client, ev: args.ev ?? null, at: iso(at), window, verdict, verdict_text: VERDICT[verdict], explanation: lines, sends: shown, caveats };
 }
 
 /** Trafic par type (totaux, débit) ; avec `ev`, aussi seconde par seconde. */

@@ -13,6 +13,10 @@ const BOTS = Number(process.env.BOTS ?? 1000);
 const ROOMS = Number(process.env.ROOMS ?? 100);
 const RATE = Number(process.env.RATE ?? 1);
 const RAMP_PER_100MS = Number(process.env.RAMP ?? 50);
+// Panne plantée « slow » (FAULT=slow, FAULT_AT=20) : à FAULT_AT, bot-9 ne lit plus rien (client
+// lent : le serveur ne peut plus écrire), puis se déconnecte 12 s plus tard.
+const SLOW = (process.env.FAULT ?? "").split(",").includes("slow");
+const FAULT_AT = Number(process.env.FAULT_AT ?? 20) * 1000;
 
 const sockets: Socket[] = [];
 let received = 0;
@@ -26,6 +30,14 @@ function startBot(i: number) {
   });
   socket.onAny(() => received++);
   sockets.push(socket);
+  if (SLOW && i === 9) {
+    setTimeout(() => {
+      const ws = (socket.io.engine as unknown as { transport: { ws?: { _socket?: { pause(): void } } } }).transport.ws;
+      ws?._socket?.pause();
+      console.log("[bots] bot-9 ne lit plus (client lent)");
+      setTimeout(() => socket.disconnect(), 12_000);
+    }, FAULT_AT);
+  }
 
   const period = 1000 / RATE;
   // Décalage aléatoire pour ne pas envoyer tous en même temps.

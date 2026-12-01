@@ -71,12 +71,19 @@ test("outils en lecture : sessions, résumé, événements, cause, pourquoi pas 
     const why = json(await client.callTool({ name: "why_not_received", arguments: { client: "alice", ev: "tick", at: "+4", window_s: 1 } }));
     assert.equal(why.verdict, "not_targeted");
     assert.equal(why.sends[0].status, "not_targeted");
-    assert.match(why.sends[0].detail, /visait g1 ; le client était dans g3/);
-    assert.ok(why.explanation.some((l: string) => /a quitté g1 .*message « switch » de A/.test(l)), why.explanation.join("\n"));
+    assert.match(why.sends[0].detail, /visait g1, dont le client était sorti à 2026-12-01T13:00:03.001Z/);
+    assert.ok(why.explanation.some((l: string) => /a quitté g1 .*message « switch » de ce client lui-même/.test(l)), why.explanation.join("\n"));
+    // Sortie hors de la fenêtre : toujours citée.
+    const later = json(await client.callTool({ name: "why_not_received", arguments: { client: "alice", ev: "news", at: "+6", window_s: 0.5 } }));
+    assert.ok(later.explanation.some((l: string) => /a quitté g1/.test(l)));
+    // B ne lisait plus : ses 4 paquets jamais écrits couvrent ses derniers envois.
+    const stuck = json(await client.callTool({ name: "why_not_received", arguments: { client: "B", ev: "tick", at: "+4", window_s: 0.5 } }));
+    assert.equal(stuck.verdict, "never_written");
+    assert.match(stuck.explanation.join(" "), /ne sont jamais partis/);
 
     const self = json(await client.callTool({ name: "why_not_received", arguments: { client: "A", ev: "state", at: T0 + 2001 } }));
     assert.equal(self.verdict, "excluded");
-    assert.match(self.sends[0].detail, /émetteur/);
+    assert.match(self.sends[0].detail, /son propre message « move »/);
     const gone = json(await client.callTool({ name: "why_not_received", arguments: { client: "B", ev: "news", at: "+6", window_s: 0.5 } }));
     assert.equal(gone.verdict, "disconnected");
     const got = json(await client.callTool({ name: "why_not_received", arguments: { client: "carol", ev: "tick", at: "+4" } }));

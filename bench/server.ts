@@ -6,6 +6,15 @@
  *   npm run bench:server              avec le module
  *   npm run bench:server -- --no-observe   sans le module (référence)
  *   npm run bench:server:register     sans aucun code : le module est chargé au démarrage (--import)
+ *
+ * Pannes plantées (FAULT=kick,exclude,error ; FAULT_AT=20 secondes après le démarrage), pour
+ * vérifier que Sockpit, ou une IA qui lit ses enregistrements, en retrouve la cause :
+ *   kick     au premier « move » de bot-7 après FAULT_AT, le gestionnaire le sort de sa room par erreur :
+ *            il ne reçoit plus ni les « tick » ni les « state » de sa room
+ *   exclude  à partir de FAULT_AT, le « tick » de la room de bot-8 l'exclut par erreur
+ *   slow     à partir de FAULT_AT, bot-9 reçoit quatre « map » de 450 Ko par seconde ; avec FAULT=slow
+ *            côté bots, il ne lit plus rien : écritures retardées, puis paquets jamais envoyés à son départ
+ *   error    à FAULT_AT + 15 s, une promesse rejetée non gérée (« score incohérent ») arrête le serveur
  */
 
 import { createServer } from "node:http";
@@ -23,6 +32,11 @@ const SIZE = process.argv.includes("--no-size") ? "off" : "estimate";
 // --no-collector : les lots sont préparés (JSON) mais pas envoyés. Isole le coût du module
 // de celui du processus collecteur, qui se dispute le CPU quand tout tourne sur une machine.
 const NO_COLLECTOR = process.argv.includes("--no-collector");
+
+const FAULTS = new Set((process.env.FAULT ?? "").split(",").filter(Boolean));
+const FAULT_AT = Date.now() + Number(process.env.FAULT_AT ?? 20) * 1000;
+const faulty = (what: string) => FAULTS.has(what) && Date.now() >= FAULT_AT;
+if (FAULTS.size) console.log(`[serveur] pannes plantées : ${[...FAULTS].join(", ")} à ${new Date(FAULT_AT).toISOString()}`);
 
 const http = createServer();
 const io = new Server(http, { transports: ["websocket"] });
@@ -56,7 +70,14 @@ io.on("connection", (socket) => {
   socket.join(room);
 
   // Déplacement : relayé aux autres joueurs de la room (socket.to → émetteur exclu).
+  let kicked = false;
   socket.on("move", (pos: { x: number; y: number }) => {
+    // Panne plantée « kick » : le gestionnaire sort le joueur de sa room par erreur.
+    if (name === "bot-7" && !kicked && faulty("kick")) {
+      kicked = true;
+      socket.leave(room);
+      return;
+    }
     socket.to(room).emit("state", { id: socket.id, ...pos, t: Date.now() });
   });
 
@@ -80,8 +101,27 @@ io.on("connection", (socket) => {
 
 // Tick par room, comme une boucle de jeu (io.to(room) → attribué au serveur).
 setInterval(() => {
-  for (let i = 0; i < ROOMS; i++) io.to(`room-${i}`).emit("tick", { room: i, t: Date.now() });
+  // Panne plantée « exclude » : bot-8 exclu par erreur du tick de sa room.
+  const victim = faulty("exclude") ? [...io.sockets.sockets.values()].find((s) => s.data.name === "bot-8") : undefined;
+  for (let i = 0; i < ROOMS; i++) {
+    const to = io.to(`room-${i}`);
+    (victim?.rooms.has(`room-${i}`) ? to.except(victim.id) : to).emit("tick", { room: i, t: Date.now() });
+  }
 }, TICK_MS);
+
+// Panne plantée « slow » : de gros messages pour bot-9, qui ne les lit plus (côté bots).
+if (FAULTS.has("slow")) {
+  const map = { tiles: "x".repeat(450_000) };
+  setInterval(() => {
+    if (!faulty("slow")) return;
+    for (const s of io.sockets.sockets.values()) if (s.data.name === "bot-9") s.emit("map", map);
+  }, 250);
+}
+
+// Panne plantée « error » : promesse rejetée non gérée, le serveur s'arrête (Sockpit déclenche).
+if (FAULTS.has("error")) {
+  setTimeout(() => void Promise.reject(new Error("score incohérent dans la room 3")), FAULT_AT - Date.now() + 15_000);
+}
 
 // Mesure du coût du serveur.
 const loop = monitorEventLoopDelay({ resolution: 10 });
