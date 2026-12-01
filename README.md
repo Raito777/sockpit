@@ -28,7 +28,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les quatre paquets
-npm test            # 104 tests : format (4), module (44), collecteur (24, dont un de bout en bout et 3 en MCP), page (32, Vitest)
+npm test            # 105 tests : format (4), module (44), collecteur (25, dont un de bout en bout et 3 en MCP), page (32, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
 npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
 npm run dev         # la page en développement (Vite) : http://localhost:5173
@@ -53,7 +53,7 @@ Le collecteur enregistre des **sessions** dans un fichier SQLite (`node:sqlite`)
 | Bouton « ● Enregistrer », puis « ■ Arrêter » | de maintenant jusqu'à l'arrêt (10 minutes au plus) |
 | Automatique, à chaque déclenchement du module (erreur du jeu, `sockpit.trigger()`, anomalie, bouton « Déclencher ») | 30 s avant et 30 s après ; un déclenchement pendant ce temps prolonge la même session |
 
-Dans la page, la liste « Sessions enregistrées » ouvre une session : la frise couvre toute la session, et **▶ Lire** la rejoue au curseur, au ralenti ou en accéléré (× 0,25 à × 4), avec la console, la carte et le détail. La lecture marche aussi sur le direct mis en pause (elle rejoint le direct à la fin). Les sessions sont gardées 30 jours (500 au plus). Taille : environ 18 Mo par minute avec 1 000 joueurs.
+Dans la page, la liste « Sessions enregistrées » ouvre une session : la frise couvre toute la session, et **▶ Lire** la rejoue au curseur, au ralenti ou en accéléré (× 0,25 à × 4), avec la console, la carte et le détail. La lecture marche aussi sur le direct mis en pause (elle rejoint le direct à la fin). Les sessions sont gardées 30 jours, 10 au plus (les plus anciennes partent à la fin de chaque nouvelle session). Taille : environ 41 Mo par minute avec 1 000 joueurs (lots bruts et événements rangés).
 
 API : `GET /api/sessions`, `GET /api/sessions/:id` (lots tels que le module les a envoyés), `GET /api/sessions/:id/summary` (résumé ; `?format=md` en Markdown), `GET /api/sessions/:id/export` (fichier SQLite de la session ; `?batches=true` avec les lots bruts), `POST /api/sessions/freeze?name=…&seconds=…`, `POST /api/sessions/record?name=…`, `POST /api/sessions/:id/stop`, `DELETE /api/sessions/:id`.
 
@@ -82,6 +82,7 @@ Sans jeton (`SOCKPIT_MCP_TOKEN`), `/mcp` n'accepte que les noms d'hôte locaux (
 | `SOCKPIT_WEB_ROOT` | dossier de la page compilée | `packages/web/dist` |
 | `SOCKPIT_DATA` | fichier SQLite des sessions | `data/sockpit.db` (`/data/sockpit.db` dans l'image) |
 | `SOCKPIT_RETENTION_DAYS` | conservation des sessions | `30` |
+| `SOCKPIT_MAX_SESSIONS` | nombre de sessions gardées | `10` |
 | `SOCKPIT_MCP` | `off` : pas de serveur MCP | actif |
 | `SOCKPIT_MCP_TOKEN` | jeton exigé par `/mcp` ; obligatoire si `HOST` n'est pas local | aucun |
 | `SOCKPIT_MCP_HOSTS` | noms d'hôte acceptés sans jeton, en plus des noms locaux | — |

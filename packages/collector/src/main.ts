@@ -14,6 +14,7 @@
  *   SOCKPIT_DATA            fichier SQLite des sessions enregistrées (défaut : data/sockpit.db
  *                           dans le dossier courant ; /data/sockpit.db dans l'image Docker)
  *   SOCKPIT_RETENTION_DAYS  conservation des sessions (défaut 30 jours)
+ *   SOCKPIT_MAX_SESSIONS    nombre de sessions gardées (défaut 10 ; au-delà, les plus anciennes partent)
  *   SOCKPIT_MCP             off : pas de serveur MCP (/mcp) pour les IA
  *   SOCKPIT_MCP_TOKEN       jeton exigé par /mcp (Authorization: Bearer …). Obligatoire si HOST n'est
  *                           pas local (sinon /mcp reste coupé) ; sans jeton, noms d'hôte locaux seulement
@@ -58,6 +59,7 @@ const collector = await createCollector({
   mcp,
   dataPath,
   retentionMs: env.SOCKPIT_RETENTION_DAYS ? Number(env.SOCKPIT_RETENTION_DAYS) * 24 * 3600_000 : undefined,
+  maxSessions: env.SOCKPIT_MAX_SESSIONS ? Number(env.SOCKPIT_MAX_SESSIONS) : undefined,
   token: env.SOCKPIT_TOKEN || undefined,
   blackBoxMs: env.SOCKPIT_BLACKBOX_MS ? Number(env.SOCKPIT_BLACKBOX_MS) : undefined,
   webRoot,

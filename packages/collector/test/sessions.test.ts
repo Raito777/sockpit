@@ -165,3 +165,15 @@ test("enregistrement sans page ouverte : le collecteur demande quand même le d�
     await c.close();
   }
 });
+
+test("nombre de sessions borné (10 par défaut) : la plus ancienne part dès qu'une nouvelle se termine", async () => {
+  const { c, post, api } = await start({ maxSessions: 2 });
+  try {
+    await post(batch([move()]));
+    const ids: number[] = [];
+    for (let i = 0; i < 3; i++) ids.push(((await api("POST", "/api/sessions/freeze")).json() as SessionInfo).id);
+    assert.deepEqual(c.sessions.list().map((s) => s.id), [ids[2], ids[1]]);
+  } finally {
+    await c.close();
+  }
+});

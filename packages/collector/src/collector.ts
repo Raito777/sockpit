@@ -61,7 +61,7 @@ export interface CollectorOptions {
   /** enregistrement sur déclenchement : avant et après le `trigger`. Défaut : 30 s et 30 s. */
   triggerBeforeMs?: number;
   triggerAfterMs?: number;
-  /** conservation des sessions terminées. Défaut : 30 jours et 500 sessions. */
+  /** conservation des sessions terminées. Défaut : 30 jours et 10 sessions (les plus anciennes partent). */
   retentionMs?: number;
   maxSessions?: number;
   /** serveur MCP sur `/mcp` (actif par défaut) ; false pour le couper */
@@ -111,7 +111,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   const triggerBeforeMs = options.triggerBeforeMs ?? 30_000;
   const triggerAfterMs = options.triggerAfterMs ?? 30_000;
   const retentionMs = options.retentionMs ?? 30 * 24 * 3600_000;
-  const maxSessions = options.maxSessions ?? 500;
+  const maxSessions = options.maxSessions ?? 10;
   const store = new SessionStore(options.dataPath ?? ":memory:");
 
   const app = Fastify({ logger: options.logger ?? false, bodyLimit: options.bodyLimit ?? 16 * 1024 * 1024 }).withTypeProvider<TypeBoxTypeProvider>();
@@ -209,6 +209,9 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
 
   /* ----- Sessions ----- */
 
+  /** Conservation : à chaque fin de session et toutes les heures (sessions trop anciennes). */
+  const pruneSessions = () => store.prune(Date.now() - retentionMs, maxSessions);
+
   /** enregistrements en cours : id → fin prévue, et genre */
   const active = new Map<number, { until: number; kind: SessionKind; startedAt: number }>();
 
@@ -222,6 +225,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     active.delete(id);
     try {
       store.finish(id, at);
+      pruneSessions();
     } catch (err) {
       app.log.error(err, "fin d'une session");
     }
@@ -292,7 +296,6 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     }
   };
   backfill();
-  const pruneSessions = () => store.prune(Date.now() - retentionMs, maxSessions);
   pruneSessions();
   const pruneTimer = setInterval(pruneSessions, 3600_000);
   pruneTimer.unref();
@@ -354,6 +357,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const s = store.create(name, "freeze", first.at, null, null, origin);
     copyBlackBox(s.id, from);
     store.finish(s.id, now);
+    pruneSessions();
     announce();
     return store.get(s.id);
   };
