@@ -4,9 +4,11 @@
 #   docker run --rm -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
 #
 # Puis, côté jeu : SOCKPIT_URL=http://127.0.0.1:4700/ingest, et la page sur http://localhost:4700.
-# Publié en local seulement (127.0.0.1) tant que la page n'a pas d'authentification.
+# Sans SOCKPIT_PASSWORD, la page et son API ne répondent qu'à localhost : publier le port sur
+# 127.0.0.1 comme ci-dessus. Pour ouvrir la page d'ailleurs (serveur, HTTPS derrière un proxy
+# inverse) : -e SOCKPIT_PASSWORD=… (et -e SOCKPIT_TRUST_PROXY=1 derrière le proxy).
 # Le jeu dans un autre conteneur : même réseau Docker, SOCKPIT_URL=http://sockpit:4700/ingest,
-# et SOCKPIT_TOKEN des deux côtés.
+# et SOCKPIT_TOKEN des deux côtés. Serveur MCP pour les IA : -e SOCKPIT_MCP_TOKEN=… (coupé sans).
 
 FROM node:24-slim AS build
 WORKDIR /app
@@ -36,6 +38,13 @@ COPY --from=build /app/packages/protocol/dist packages/protocol/dist
 COPY --from=build /app/packages/collector/package.json packages/collector/
 COPY --from=build /app/packages/collector/dist packages/collector/dist
 COPY --from=build /app/packages/web/dist packages/web/dist
+COPY LICENSE ./
+LABEL org.opencontainers.image.title="Sockpit" \
+      org.opencontainers.image.description="The flight recorder for your WebSocket and Socket.IO traffic" \
+      org.opencontainers.image.source="https://github.com/sockpit/sockpit" \
+      org.opencontainers.image.licenses="MIT"
 USER node
 EXPOSE 4700
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:4700/api/auth').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "--disable-warning=ExperimentalWarning", "packages/collector/dist/main.js"]
