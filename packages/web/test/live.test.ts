@@ -14,10 +14,14 @@ class FakeWS {
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** Collecteur sans mot de passe : la reconnexion se fait sans détour. */
+const noAuth = vi.fn(async () => new Response(JSON.stringify({ required: false, authenticated: true }), { headers: { "content-type": "application/json" } }));
+
 describe("source : collecteur", () => {
-  test("historique à l'ouverture, lots en direct, lots sautés signalés, reconnexion", () => {
+  test("historique à l'ouverture, lots en direct, lots sautés signalés, reconnexion", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWS);
+    vi.stubGlobal("fetch", noAuth);
     const s = useSockpit();
     s.connectLive("ws://localhost/live");
     expect(s.source.value).toBe("offline");
@@ -36,15 +40,16 @@ describe("source : collecteur", () => {
     ws.push("pas du JSON valide{");
     ws.onclose!();
     expect(s.source.value).toBe("offline");
-    vi.advanceTimersByTime(2_100);
+    await vi.advanceTimersByTimeAsync(2_100);
     expect(FakeWS.last).not.toBe(ws);
     s.disconnectLive();
     vi.useRealTimers();
   });
 
-  test("reconnexion : ce qui est affiché est gardé, l'historique déjà vu n'est pas compté deux fois", () => {
+  test("reconnexion : ce qui est affiché est gardé, l'historique déjà vu n'est pas compté deux fois", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("WebSocket", FakeWS);
+    vi.stubGlobal("fetch", noAuth);
     const s = useSockpit();
     s.connectLive("ws://localhost/live");
     const game = new FakeGame(SMALL);
@@ -52,13 +57,32 @@ describe("source : collecteur", () => {
     FakeWS.last.onopen!();
     FakeWS.last.push({ type: "hello", t: 0, agents: [], history: b1, blackBoxMs: 300_000 });
     const n = s.recording.value.events.length;
+    const before = FakeWS.last;
     FakeWS.last.onclose!();
-    vi.advanceTimersByTime(2_100);
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(FakeWS.last).not.toBe(before);
     const b2 = [400, 500].map((t) => game.next(t));
     FakeWS.last.onopen!();
     FakeWS.last.push({ type: "hello", t: 0, agents: [], history: [...b1, ...b2], blackBoxMs: 300_000 });
     expect(s.recording.value.events.length).toBe(n + b2.flatMap((b) => b.events).length);
     s.disconnectLive();
+    vi.useRealTimers();
+  });
+
+  test("connexion expirée : écran de connexion au lieu de reconnexions sans fin", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("WebSocket", FakeWS);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ required: true, authenticated: false }), { headers: { "content-type": "application/json" } })));
+    const s = useSockpit();
+    s.connectLive("ws://localhost/live");
+    FakeWS.last.onopen!();
+    const ws = FakeWS.last;
+    ws.onclose!();
+    await vi.advanceTimersByTimeAsync(2_100);
+    expect(s.source.value).toBe("locked");
+    expect(FakeWS.last).toBe(ws);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(FakeWS.last).toBe(ws);
     vi.useRealTimers();
   });
 

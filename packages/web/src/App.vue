@@ -11,6 +11,7 @@ import EventConsole from "./components/EventConsole.vue";
 import EventDetail from "./components/EventDetail.vue";
 import NetworkMap from "./components/NetworkMap.vue";
 import SessionBar from "./components/SessionBar.vue";
+import LoginForm from "./components/LoginForm.vue";
 import { useSockpit } from "./composables/useSockpit.js";
 import { LARGE, LOBBY, SMALL } from "./data/generator.js";
 import { KINDS, KIND_LABELS, clock } from "./data/describe.js";
@@ -20,23 +21,20 @@ const which = ref<"small" | "large" | "lobby">("small");
 const SCENARIOS = { small: SMALL, large: LARGE, lobby: LOBBY };
 const start = () => s.startFake(SCENARIOS[which.value]);
 
-/** Le collecteur répond-il ? (page servie par lui, ou relayée par Vite en développement) */
-async function collectorAvailable(): Promise<boolean> {
-  if (new URLSearchParams(location.search).has("fake")) return false;
-  try {
-    const res = await fetch("/api/state", { signal: AbortSignal.timeout(1_500) });
-    return res.ok && (res.headers.get("content-type") ?? "").includes("json");
-  } catch {
-    return false;
-  }
-}
+const liveUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`;
+/** Le collecteur demande-t-il un mot de passe ? (bouton « Se déconnecter ») */
+const authRequired = ref(false);
 
 const onVisibility = () => s.setHidden(document.visibilityState === "hidden");
 
 onMounted(async () => {
   document.addEventListener("visibilitychange", onVisibility);
-  if (await collectorAvailable()) s.connectLive(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);
-  else start();
+  // Le collecteur répond-il ? (page servie par lui, ou relayée par Vite en développement)
+  const auth = new URLSearchParams(location.search).has("fake") ? undefined : await s.authState();
+  if (!auth) return start();
+  authRequired.value = auth.required;
+  if (auth.authenticated) s.connectLive(liveUrl());
+  else s.source.value = "locked";
 });
 onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", onVisibility);
@@ -50,6 +48,7 @@ const sourceLabel = computed(() => ({
   offline: "collecteur injoignable…",
   idle: "direct en pause (onglet caché)",
   session: "session enregistrée",
+  locked: "connexion requise",
 })[s.source.value]);
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -73,7 +72,8 @@ function toggleKind(k: (typeof KINDS)[number]) {
 </script>
 
 <template>
-  <div class="page">
+  <LoginForm v-if="s.source.value === 'locked'" :login="s.login" @done="s.connectLive(liveUrl())" />
+  <div v-else class="page">
     <header>
       <h1>Sockpit</h1>
       <span class="tag" :class="s.source.value">{{ sourceLabel }}</span>
@@ -99,6 +99,7 @@ function toggleKind(k: (typeof KINDS)[number]) {
         {{ fr(counters.players) }} joueurs · {{ fr(counters.groups) }} groupes · {{ fr(perSecond) }} messages/s
         <template v-if="counters.load"> · module {{ fr(counters.load.cpu, 2) }} %<template v-if="counters.load.shed"> (coupé : {{ counters.load.shed.join(", ") }})</template></template>
       </span>
+      <button v-if="authRequired" @click="s.logout()">Se déconnecter</button>
       <span class="where">{{ s.live.value ? "direct" : `${s.playing.value ? `lecture × ${fr(s.speed.value, 2)}` : "pause"} à ${clock(s.cursor.value ?? 0)}` }}</span>
     </header>
 

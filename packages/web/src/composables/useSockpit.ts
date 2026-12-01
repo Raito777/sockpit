@@ -88,7 +88,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
    * "idle" : onglet caché depuis longtemps, direct débranché (le module revient en veille) ;
    * "session" : relecture d'une session enregistrée.
    */
-  const source = ref<"fake" | "live" | "offline" | "idle" | "session">("fake");
+  const source = ref<"fake" | "live" | "offline" | "idle" | "session" | "locked">("fake");
   /** sessions enregistrées par le collecteur, et celle qu'on relit */
   const sessions = shallowRef<SessionInfo[]>([]);
   const currentSession = shallowRef<SessionInfo | null>(null);
@@ -147,8 +147,58 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     socket.onclose = () => {
       if (ws !== socket) return;
       source.value = "offline";
-      retry = setTimeout(() => connectLive(liveUrl, true), 2_000);
+      retry = setTimeout(async () => {
+        retry = undefined;
+        // Connexion expirée (ou collecteur relancé : les connexions sont gardées en mémoire) :
+        // l'écran de connexion plutôt que des essais sans fin.
+        const a = await authState();
+        if (ws !== socket) return;
+        if (a && !a.authenticated) source.value = "locked";
+        else connectLive(liveUrl, true);
+      }, 2_000);
     };
+  }
+
+  /* ----- Connexion (collecteur protégé par mot de passe) ----- */
+
+  /** État de la connexion ; undefined si le collecteur ne répond pas. */
+  async function authState(): Promise<{ required: boolean; authenticated: boolean } | undefined> {
+    try {
+      const res = await fetch("/api/auth", { signal: AbortSignal.timeout(1_500) });
+      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return undefined;
+      return (await res.json()) as { required: boolean; authenticated: boolean };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Connexion perdue ou expirée : on se débranche et la page affiche l'écran de connexion. */
+  function lock() {
+    stopPlay();
+    disconnectLive();
+    source.value = "locked";
+  }
+
+  /** Rend un message d'erreur, ou null si la connexion a réussi. */
+  async function login(password: string): Promise<string | null> {
+    try {
+      const res = await fetch("/api/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      if (res.ok) return null;
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      return body.error ?? `refusé (${res.status})`;
+    } catch {
+      return "collecteur injoignable";
+    }
+  }
+
+  async function logout() {
+    await fetch("/api/logout", { method: "POST" }).catch(() => undefined);
+    currentSession.value = null;
+    lock();
   }
 
   /* ----- Onglet caché ----- */
@@ -182,6 +232,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   async function api<T>(method: string, path: string): Promise<T | undefined> {
     try {
       const res = await fetch(path, { method });
+      if (res.status === 401) lock();
       return res.ok ? ((await res.json()) as T) : undefined;
     } catch {
       return undefined;
@@ -302,6 +353,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   return {
     recording, version, live, cursor, cursorIndex, selected, filter, filtered, scenario, source, skipped,
+    authState, login, logout,
     sessions, currentSession, recordingSession, storage, playing, speed,
     ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake, connectLive, disconnectLive, trigger, setHidden,
     refreshSessions, freeze, startRecording, stopRecording, openSession, deleteSession, backToLive, play, stopPlay,
