@@ -2,7 +2,7 @@
 #   - @sockpit/agent sur npm, avec attestation de provenance ;
 #   - l'image sockpit/sockpit sur Docker Hub (amd64 et arm64), étiquetée <version>, <majeure>.<mineure> et latest.
 #
-# Réglages à faire une fois (voir docs/publication.md) :
+# Réglages à faire une fois (voir RELEASING.md) :
 #   - npm : « Trusted publisher » de @sockpit/agent = ce dépôt et ce fichier (release.yml), ou un secret NPM_TOKEN ;
 #   - Docker Hub : secrets DOCKERHUB_USERNAME et DOCKERHUB_TOKEN (jeton d'accès « Read & Write »).
 name: Release
