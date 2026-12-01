@@ -124,7 +124,8 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
   };
 
   app.addHook("onRequest", async (req, reply) => {
-    const path = req.url.split("?", 1)[0];
+    // Chemin de la route trouvée, pas l'URL reçue : `/%61pi/sessions` mène à `/api/sessions`.
+    const path = req.routeOptions.url ?? req.url.split("?", 1)[0];
     if (!isProtected(path)) return;
     if (!sameOrigin(req)) return deny(reply, 403, "origine refusée");
     if (!expected) {

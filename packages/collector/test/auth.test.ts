@@ -113,6 +113,11 @@ test("avec mot de passe : connexion, cookie, direct, déconnexion", async () => 
     assert.equal(await liveStatus(port, { cookie }), 101);
     assert.equal(await liveStatus(port, { cookie: "sockpit_session=invente" }), 401);
 
+    // Contournements par l'écriture de l'adresse : la route trouvée compte, pas l'URL reçue.
+    for (const url of ["/%61pi/sessions", "/api/%73essions", "/api/sessions/", "/./api/sessions", "/%61pi/auth/../sessions"]) {
+      const r = await c.app.inject({ url, headers: host });
+      assert.ok(r.statusCode === 401 || r.statusCode === 404, `${url} : ${r.statusCode}`);
+    }
     // La page elle-même (fichiers statiques) n'a pas besoin de connexion : seul l'API est protégée.
     const logout = await c.app.inject({ method: "POST", url: "/api/logout", headers: { ...host, cookie } });
     assert.equal(logout.statusCode, 200);
