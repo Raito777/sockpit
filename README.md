@@ -1,6 +1,19 @@
 # Sockpit — the flight recorder for your WebSocket and Socket.IO traffic
 
-Prototype. Un module (`@sockpit/agent`) qui observe le serveur Socket.IO d'un jeu **sans aucune ligne dans son code** (chargé au démarrage de Node), et un banc d'essai pour vérifier ce qu'il capte et ce qu'il coûte.
+Sockpit enregistre le trafic d'un serveur Socket.IO pour le revoir : chaque message, d'où il vient, à qui il est livré, ce qui l'a déclenché, et les 30 secondes qui précèdent une erreur. Un module (`@sockpit/agent`) observe le serveur **sans aucune ligne dans son code** (chargé au démarrage de Node) ; un collecteur auto-hébergé (image Docker `sockpit/sockpit`) garde les enregistrements, les rejoue dans une page et répond aux questions d'un agent IA (serveur MCP).
+
+## Démarrage rapide
+
+```bash
+# 1. Le collecteur et la page : http://localhost:4700
+docker run -d --name sockpit -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
+
+# 2. Le module, dans le projet du serveur Socket.IO (Node 22 ou plus)
+npm install @sockpit/agent
+SOCKPIT_URL=http://127.0.0.1:4700/ingest NODE_OPTIONS="--import @sockpit/agent/register" npm start
+```
+
+Le serveur affiche `[sockpit] observation active → …` ; la page montre le trafic en direct. Pour brancher une IA : `claude mcp add --transport http sockpit http://127.0.0.1:4700/mcp` (en local, voir « Faire analyser un enregistrement par une IA » pour Docker).
 
 Le module ne lit jamais le contenu des messages : il envoie au collecteur le **nom**, la **provenance**, la **destination** et une **estimation de la taille**. Joueurs anonymes, noms des groupes (rooms) anonymisés par défaut. Le format (v1, figé le 30 novembre 2026) est décrit dans `packages/protocol/src/index.ts`.
 
@@ -28,7 +41,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les quatre paquets
-npm test            # 106 tests : format (4), module (44), collecteur (26, dont un de bout en bout et 3 en MCP), page (32, Vitest)
+npm test            # 137 tests : format (4), module (44), collecteur (35, dont un de bout en bout, MCP et accès), page (54, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
 npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
 npm run dev         # la page en développement (Vite) : http://localhost:5173
@@ -76,7 +89,10 @@ Sans jeton (`SOCKPIT_MCP_TOKEN`), `/mcp` n'accepte que les noms d'hôte locaux (
 | Variable du collecteur | Rôle | Défaut |
 | --- | --- | --- |
 | `PORT` | port | `4700` |
-| `HOST` | adresse d'écoute ; local seulement tant que la page n'a pas d'authentification | `127.0.0.1` |
+| `HOST` | adresse d'écoute | `127.0.0.1` (`0.0.0.0` dans l'image) |
+| `SOCKPIT_PASSWORD` | mot de passe de la page ; sans lui, la page et son API ne répondent qu'à `localhost` | aucun |
+| `SOCKPIT_HOSTS` | noms d'hôte acceptés sans mot de passe, en plus de `localhost` (séparés par des virgules) | — |
+| `SOCKPIT_TRUST_PROXY` | `1` derrière un proxy inverse en HTTPS (cookie `Secure`, adresse réelle des clients) | — |
 | `SOCKPIT_TOKEN` | jeton exigé du module (`Authorization: Bearer …`, même valeur que `SOCKPIT_TOKEN` côté jeu) | aucun |
 | `SOCKPIT_BLACKBOX_MS` | durée gardée en mémoire | `300000` (5 min) |
 | `SOCKPIT_WEB_ROOT` | dossier de la page compilée | `packages/web/dist` |
@@ -91,9 +107,22 @@ Sans jeton (`SOCKPIT_MCP_TOKEN`), `/mcp` n'accepte que les noms d'hôte locaux (
 Avec Docker (une seule image, collecteur + page) :
 
 ```bash
-docker build -t sockpit/sockpit .
-docker run --rm -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit
+docker run --rm -p 127.0.0.1:4700:4700 -v sockpit-data:/data sockpit/sockpit   # image publiée
+docker build -t sockpit/sockpit .                                                 # ou depuis les sources
+bash scripts/docker-smoke.sh sockpit/sockpit                                      # essai rapide de l'image
 ```
+
+Dans l'image, le serveur MCP est coupé tant que `SOCKPIT_MCP_TOKEN` n'est pas défini (le collecteur y écoute sur `0.0.0.0`) : `-e SOCKPIT_MCP_TOKEN=…`, puis `claude mcp add --transport http sockpit http://127.0.0.1:4700/mcp --header "Authorization: Bearer …"`.
+
+### Accès à la page
+
+| Situation | Réglage |
+| --- | --- |
+| Sur son poste, ou image publiée sur `127.0.0.1` | rien : sans mot de passe, la page et son API ne répondent qu'aux noms `localhost`, `127.0.0.1`, `[::1]` (une page ouverte par l'adresse réseau de la machine, ou un site qui se fait passer pour `localhost`, est refusée) |
+| Sur un serveur | `SOCKPIT_PASSWORD=…` : écran de connexion, cookie de session de 7 jours (`HttpOnly`, `SameSite=Strict`), 5 essais par quart d'heure et par adresse. Mettre le collecteur derrière un proxy inverse en HTTPS (Caddy, nginx, Traefik) avec `SOCKPIT_TRUST_PROXY=1` |
+| Le jeu dans un autre conteneur ou sur une autre machine | `SOCKPIT_TOKEN` des deux côtés : sans lui, toute machine qui atteint le collecteur peut lui envoyer des lots |
+
+Toute requête de la page venue d'une autre origine est refusée (un autre site ne peut ni appeler l'API ni ouvrir le direct). `/ingest` (jeton du module) et `/mcp` (jeton des IA) ont leurs propres protections. Les connexions sont gardées en mémoire : redémarrer le collecteur déconnecte.
 
 ## La page
 
@@ -165,7 +194,7 @@ Plafond fixé : 3 % d'un cœur au pic en mode détail.
 
 ## Brancher le module sur le jeu
 
-Dans ce dossier, compilez une fois (et après chaque modification du module) : `npm run build` (ou `npm run build -w @sockpit/agent` pour le module seul).
+Avec le paquet publié : `npm install @sockpit/agent`, puis `--import @sockpit/agent/register` (voir « Démarrage rapide »). Depuis les sources, dans ce dossier, compilez une fois (et après chaque modification du module) : `npm run build` (ou `npm run build -w @sockpit/agent` pour le module seul).
 
 ### Recommandé : sans code, au démarrage de Node
 
