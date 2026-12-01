@@ -4,9 +4,9 @@
  */
 
 import type { AgentInfo, Batch, Counters } from "@sockpit/protocol";
-import type { SessionInfo } from "./sessions.js";
+import type { SessionInfo, StorageInfo } from "./sessions.js";
 
-export type { SessionInfo };
+export type { SessionInfo, StorageInfo };
 
 export interface AgentSummary {
   agent: AgentInfo;
@@ -24,9 +24,9 @@ export interface AgentSummary {
 
 export type LiveMessage =
   /** à l'ouverture : agents connus et dernières secondes de la boîte noire */
-  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[] }
-  /** la liste des sessions a changé (création, fin, suppression) */
-  | { type: "sessions"; t: number; sessions: SessionInfo[] }
+  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage: StorageInfo }
+  /** la liste des sessions a changé (création, fin, suppression), ou toutes les 2 s pendant un enregistrement (taille) */
+  | { type: "sessions"; t: number; sessions: SessionInfo[]; storage: StorageInfo }
   /** lots reçus depuis le message précédent (envoyés toutes les 100 ms au plus) */
   | { type: "batches"; t: number; batches: Batch[] }
   /** la page ne suit pas (réseau lent, onglet en arrière-plan) : lots non envoyés */

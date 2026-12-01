@@ -199,6 +199,9 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     if (sockets.size > 0 || active.size > 0) res.detail = true;
     // Collecteur (re)lancé après le module : l'état complet manque.
     if (unknown && !batch.snapshot) res.snapshot = true;
+    // Enregistrement qui commence : un instantané au début, pour que la relecture sache tout de
+    // suite qui est dans quel groupe (sinon jusqu'à 10 s sans état).
+    if (snapshotWanted.delete(batch.agent.id) && !batch.snapshot) res.snapshot = true;
     const trig = pendingTrigger.get(batch.agent.id);
     if (trig !== undefined) {
       res.trigger = trig;
@@ -214,10 +217,13 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
 
   /** enregistrements en cours : id → fin prévue, et genre */
   const active = new Map<number, { until: number; kind: SessionKind; startedAt: number }>();
+  /** agents à qui demander un instantané à leur prochain lot (début d'un enregistrement) */
+  const snapshotWanted = new Set<string>();
+  const askSnapshots = () => { for (const id of agents.keys()) snapshotWanted.add(id); };
 
   const announce = () => {
     if (sockets.size === 0) return;
-    const text = JSON.stringify({ type: "sessions", t: Date.now(), sessions: store.list() } satisfies LiveMessage);
+    const text = JSON.stringify({ type: "sessions", t: Date.now(), sessions: store.list(), storage: store.storage() } satisfies LiveMessage);
     for (const s of sockets) s.send(text);
   };
 
@@ -274,9 +280,12 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   }
 
   // Fin des enregistrements quand plus aucun lot n'arrive (jeu arrêté après une erreur).
+  let ticks = 0;
   const sessionTimer = setInterval(() => {
     const now = Date.now();
     for (const [id, r] of active) if (now > r.until) finish(id, r.until);
+    // Pendant un enregistrement : la page voit sa taille grandir.
+    if (active.size && ++ticks % 2 === 0) announce();
   }, 1_000);
   sessionTimer.unref();
   // Sessions d'une version précédente (lots seulement) : rangées en arrière-plan, par paquets,
@@ -304,6 +313,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   const Id = Type.Object({ id: Type.Integer({ minimum: 1 }) });
 
   app.get("/api/sessions", async () => store.list());
+  app.get("/api/storage", async () => store.storage());
 
   app.get("/api/sessions/:id", { schema: { params: Id } }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
@@ -375,6 +385,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const now = Date.now();
     const s = store.create((req.query as { name?: string }).name ?? "", "manual", now, now + maxRecordMs);
     active.set(s.id, { until: now + maxRecordMs, kind: "manual", startedAt: now });
+    askSnapshots();
     announce();
     return s;
   });
@@ -432,6 +443,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
         const until = now + Math.min(ms, limits.maxRecordMs);
         const s = store.create(name, "manual", now, until, null, "mcp");
         active.set(s.id, { until, kind: "manual", startedAt: now });
+        askSnapshots();
         aiRecording = s.id;
         announce();
         return { session: s, ends_at: new Date(until).toISOString(), recordings_left_this_hour: left };
@@ -469,7 +481,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const live = socket as unknown as LiveSocket;
     live.skipped = 0;
     sockets.add(live);
-    const hello: LiveMessage = { type: "hello", t: Date.now(), agents: [...agents.values()], history: history(Date.now()), blackBoxMs, sessions: store.list() };
+    const hello: LiveMessage = { type: "hello", t: Date.now(), agents: [...agents.values()], history: history(Date.now()), blackBoxMs, sessions: store.list(), storage: store.storage() };
     live.send(JSON.stringify(hello));
     live.on("close", () => sockets.delete(live));
     live.on("error", () => sockets.delete(live));

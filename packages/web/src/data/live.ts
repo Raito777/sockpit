@@ -32,10 +32,20 @@ export interface SessionInfo {
   events: number;
   /** false : session d'une version précédente, encore en cours de conversion */
   indexed?: boolean;
+  /** place occupée dans le fichier (octets), estimée au prorata des événements */
+  bytes?: number;
+}
+
+/** Taille du fichier des sessions (packages/collector/src/sessions.ts). */
+export interface StorageInfo {
+  /** fichier SQLite et son journal, en octets */
+  fileBytes: number;
+  /** place libre (sessions supprimées), réutilisée par les suivantes */
+  freeBytes: number;
 }
 
 export type LiveMessage =
-  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[] }
-  | { type: "sessions"; t: number; sessions: SessionInfo[] }
+  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage?: StorageInfo }
+  | { type: "sessions"; t: number; sessions: SessionInfo[]; storage?: StorageInfo }
   | { type: "batches"; t: number; batches: Batch[] }
   | { type: "lag"; t: number; skipped: number };

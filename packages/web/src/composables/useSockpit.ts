@@ -12,7 +12,7 @@ import { FakeGame, type Scenario } from "../data/generator.js";
 import { Recording, indexAt } from "../data/recording.js";
 import { emptyFilter, matches } from "../data/filter.js";
 import { KINDS } from "../data/describe.js";
-import type { LiveMessage, SessionInfo } from "../data/live.js";
+import type { LiveMessage, SessionInfo, StorageInfo } from "../data/live.js";
 
 export function useSockpit(options: { maxEvents?: number } = {}) {
   const recording = shallowRef(markRaw(new Recording(options.maxEvents)));
@@ -92,6 +92,8 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   /** sessions enregistrées par le collecteur, et celle qu'on relit */
   const sessions = shallowRef<SessionInfo[]>([]);
   const currentSession = shallowRef<SessionInfo | null>(null);
+  /** taille du fichier des sessions */
+  const storage = shallowRef<StorageInfo | null>(null);
   /** enregistrement manuel en cours (bouton « Enregistrer ») */
   const recordingSession = computed(() => sessions.value.find((x) => x.kind === "manual" && x.endedAt === null) ?? null);
   /** lots que le collecteur n'a pas pu envoyer à cette page (page trop lente) */
@@ -131,9 +133,11 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
       }
       if (msg.type === "hello") {
         sessions.value = msg.sessions ?? [];
+        if (msg.storage) storage.value = msg.storage;
         for (const b of msg.history) if (b.t > (lastBatchT.get(b.agent.id) ?? -Infinity)) ingest(b);
       } else if (msg.type === "sessions") {
         sessions.value = msg.sessions;
+        if (msg.storage) storage.value = msg.storage;
       } else if (msg.type === "batches") {
         for (const b of msg.batches) ingest(b);
       } else if (msg.type === "lag") {
@@ -185,8 +189,9 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   }
 
   async function refreshSessions() {
-    const list = await api<SessionInfo[]>("GET", "/api/sessions");
+    const [list, st] = await Promise.all([api<SessionInfo[]>("GET", "/api/sessions"), api<StorageInfo>("GET", "/api/storage")]);
     if (list) sessions.value = list;
+    if (st) storage.value = st;
   }
 
   /** Fige la boîte noire du collecteur (les dernières minutes) en session. */
@@ -297,7 +302,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   return {
     recording, version, live, cursor, cursorIndex, selected, filter, filtered, scenario, source, skipped,
-    sessions, currentSession, recordingSession, playing, speed,
+    sessions, currentSession, recordingSession, storage, playing, speed,
     ingest, seek, select, goLive, pause, startFake, stopFake, triggerFake, connectLive, disconnectLive, trigger, setHidden,
     refreshSessions, freeze, startRecording, stopRecording, openSession, deleteSession, backToLive, play, stopPlay,
   };

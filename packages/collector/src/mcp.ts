@@ -16,7 +16,7 @@ import {
 import { z } from "zod";
 import { README } from "./schema.js";
 import type { SessionStore } from "./sessions.js";
-import { QueryError, bandwidth, clientInfo, compareSessions, listSessions, queryEvents, trace, whyNotReceived } from "./queries.js";
+import { QueryError, bandwidth, clientInfo, compareSessions, listSessions, queryEvents, storageSummary, trace, whyNotReceived } from "./queries.js";
 
 /** Actions d'enregistrement offertes à une IA (bloc E) ; absentes = outils en lecture seulement. */
 export interface McpWriteActions {
@@ -71,10 +71,10 @@ export function createSockpitMcpServer(store: SessionStore, options: McpOptions 
 
   server.registerTool("list_sessions", {
     title: "Sessions enregistrées",
-    description: "Sessions enregistrées, la plus récente en premier : numéro, genre (freeze, manual, trigger), origine, raison du déclenchement, début et fin (UTC), durée, nombre d'événements et de joueurs, résumé d'une ligne.",
+    description: "Sessions enregistrées, la plus récente en premier : numéro, genre (freeze, manual, trigger), origine, raison du déclenchement, début et fin (UTC), durée, nombre d'événements et de joueurs, taille estimée (size_mb), résumé d'une ligne ; taille du fichier (storage).",
     inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional().describe("nombre de sessions (défaut 20)") }),
     annotations: readOnly,
-  }, async ({ limit }) => run(() => ({ sessions: listSessions(store, limit ?? 20) })));
+  }, async ({ limit }) => run(() => ({ sessions: listSessions(store, limit ?? 20), storage: storageSummary(store) })));
 
   server.registerTool("session_summary", {
     title: "Résumé d'une session",

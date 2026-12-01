@@ -65,3 +65,12 @@ export function route(e: ObsEvent): string {
 export function sizeText(e: ObsEvent): string {
   return "bytes" in e ? `${e.bytes} o` : "";
 }
+
+/** Taille lisible : « 820 Ko », « 4,2 Mo », « 48 Mo », « 1,3 Go » (au moins 1 Ko si non nulle). */
+export function formatBytes(n: number): string {
+  const f = (v: number) => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: v < 10 ? 1 : 0 }).format(v);
+  if (n <= 0) return "0 Ko";
+  if (n < 1024 * 1024) return `${f(Math.max(1, n / 1024))} Ko`;
+  if (n < 1024 ** 3) return `${f(n / 1024 ** 2)} Mo`;
+  return `${f(n / 1024 ** 3)} Go`;
+}

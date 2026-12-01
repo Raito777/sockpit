@@ -101,3 +101,24 @@ describe("sessions enregistrées", () => {
     expect(empty.find("a[download]").exists()).toBe(false);
   });
 });
+
+describe("poids des enregistrements", () => {
+  test("tailles lisibles", async () => {
+    const { formatBytes } = await import("../src/data/describe.js");
+    expect(formatBytes(0)).toBe("0 Ko");
+    expect(formatBytes(300)).toBe("1 Ko");
+    expect(formatBytes(820 * 1024)).toBe("820 Ko");
+    expect(formatBytes(4.2 * 1024 ** 2).replace(/\s/g, " ")).toBe("4,2 Mo");
+    expect(formatBytes(48.4 * 1024 ** 2)).toBe("48 Mo");
+    expect(formatBytes(1.3 * 1024 ** 3).replace(/\s/g, " ")).toBe("1,3 Go");
+  });
+
+  test("liste des sessions : poids de chacune et taille du fichier", async () => {
+    const { mount } = await import("@vue/test-utils");
+    const SessionBar = (await import("../src/components/SessionBar.vue")).default;
+    const s = { id: 1, name: "", kind: "manual" as const, reason: null, startedAt: 0, endedAt: 60_000, until: null, batches: 1, events: 10, bytes: 24 * 1024 ** 2 };
+    const w = mount(SessionBar, { props: { sessions: [s], current: s, recording: null, storage: { fileBytes: 300 * 1024 ** 2, freeBytes: 50 * 1024 ** 2 } } });
+    expect(w.find("option[value='1']").text()).toContain("≈ 24 Mo");
+    expect(w.text()).toContain("fichier 300 Mo (dont 50 Mo libres)");
+  });
+});

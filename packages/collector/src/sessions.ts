@@ -14,7 +14,7 @@
  * décrit lui-même (`schema.ts`) : il peut être donné tel quel à une IA.
  */
 
-import { rmSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Batch, ObsEvent } from "@sockpit/protocol";
 import { ADDED_COLUMNS, COLUMNS, DDL, DROPPED_INDEXES, META, README, SCHEMA_VERSION, VIEWS } from "./schema.js";
@@ -41,6 +41,19 @@ export interface SessionInfo {
   events: number;
   /** false : ancienne session dont les événements sont encore en cours de rangement */
   indexed: boolean;
+  /**
+   * Place occupée dans le fichier (octets), estimée : la place utilisée du fichier répartie entre
+   * les sessions selon leur nombre d'événements (événements et index en font l'essentiel).
+   */
+  bytes: number;
+}
+
+/** Taille du fichier des sessions. */
+export interface StorageInfo {
+  /** fichier SQLite et son journal (WAL), en octets */
+  fileBytes: number;
+  /** place libre dans le fichier (sessions supprimées), réutilisée par les suivantes */
+  freeBytes: number;
 }
 
 interface Row {
@@ -48,9 +61,9 @@ interface Row {
   started_at: number; ended_at: number | null; until: number | null; batches: number; events: number; indexed: number;
 }
 
-const toInfo = (r: Row): SessionInfo => ({
+const toInfo = (r: Row, bytesPerEvent: number): SessionInfo => ({
   id: r.id, name: r.name, kind: r.kind, origin: r.origin, reason: r.reason, startedAt: r.started_at, endedAt: r.ended_at,
-  until: r.until, batches: r.batches, events: r.events, indexed: r.indexed === 1,
+  until: r.until, batches: r.batches, events: r.events, indexed: r.indexed === 1, bytes: Math.round(r.events * bytesPerEvent),
 });
 
 const SESSION_COLUMNS = "id, name, kind, origin, reason, started_at, ended_at, until, batches, events, indexed";
@@ -99,6 +112,8 @@ export class SessionStore {
       list: this.db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions ORDER BY id DESC`),
       open: this.db.prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE ended_at IS NULL`),
       delete: this.db.prepare("DELETE FROM sessions WHERE id = ?"),
+      totalEvents: this.db.prepare("SELECT coalesce(sum(events), 0) AS n FROM sessions"),
+      pages: this.db.prepare("SELECT (SELECT page_count FROM pragma_page_count()) AS pages, (SELECT freelist_count FROM pragma_freelist_count()) AS free, (SELECT page_size FROM pragma_page_size()) AS size"),
       old: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?"),
       overflow: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT -1 OFFSET ?"),
       setSummary: this.db.prepare("UPDATE sessions SET summary = ?, derived = 1 WHERE id = ?"),
@@ -285,11 +300,33 @@ export class SessionStore {
 
   get(id: number): SessionInfo | undefined {
     const r = this.st.get.get(id) as unknown as Row | undefined;
-    return r ? toInfo(r) : undefined;
+    return r ? toInfo(r, this.bytesPerEvent()) : undefined;
   }
 
   list(): SessionInfo[] {
-    return (this.st.list.all() as unknown as Row[]).map(toInfo);
+    const per = this.bytesPerEvent();
+    return (this.st.list.all() as unknown as Row[]).map((r) => toInfo(r, per));
+  }
+
+  /** Taille du fichier, place libre comprise (le fichier ne rétrécit pas quand on supprime une session). */
+  storage(): StorageInfo {
+    const p = this.st.pages.get() as { pages: number; free: number; size: number };
+    let wal = 0;
+    if (this.path !== ":memory:") {
+      try {
+        wal = statSync(`${this.path}-wal`).size;
+      } catch {
+        // pas de journal
+      }
+    }
+    return { fileBytes: p.pages * p.size + wal, freeBytes: p.free * p.size };
+  }
+
+  /** Place utilisée du fichier par événement enregistré (pour estimer la taille de chaque session). */
+  private bytesPerEvent(): number {
+    const p = this.st.pages.get() as { pages: number; free: number; size: number };
+    const n = (this.st.totalEvents.get() as { n: number }).n;
+    return n > 0 ? ((p.pages - p.free) * p.size) / n : 0;
   }
 
   /**

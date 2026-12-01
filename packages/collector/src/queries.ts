@@ -46,9 +46,21 @@ export function parseTime(store: SessionStore, sessionId: number, value: string 
   return t;
 }
 
+/** Mo, une décimale. */
+const mb = (bytes: number) => Math.round(bytes / 104_857.6) / 10;
+
 export function listSessions(store: SessionStore, limit = 20) {
-  return store.db.prepare(`SELECT id, name, kind, origin, reason, started, ended, duration_s, recording, events, clients, headline
-    FROM session_overview ORDER BY id DESC LIMIT ?`).all(Math.min(Math.max(limit, 1), 200));
+  const bytes = new Map(store.list().map((x) => [x.id, x.bytes]));
+  const rows = store.db.prepare(`SELECT id, name, kind, origin, reason, started, ended, duration_s, recording, events, clients, headline
+    FROM session_overview ORDER BY id DESC LIMIT ?`).all(Math.min(Math.max(limit, 1), 200)) as { id: number }[];
+  // Taille estimée de chaque session dans le fichier (part de la place utilisée, au prorata des événements).
+  return rows.map((r) => ({ ...r, size_mb: mb(bytes.get(r.id) ?? 0) }));
+}
+
+/** Taille du fichier des sessions, en Mo. */
+export function storageSummary(store: SessionStore) {
+  const s = store.storage();
+  return { file_mb: mb(s.fileBytes), free_mb: mb(s.freeBytes) };
 }
 
 interface ClientRow { agent: string; ns: string; sid: string; label: string | null; connected_at: number | null; disconnected_at: number | null; disconnect_reason: string | null; unsent: number | null }

@@ -178,3 +178,57 @@ test("nombre de sessions borné (10 par défaut) : la plus ancienne part dès qu
     await c.close();
   }
 });
+
+test("poids des enregistrements : taille estimée par session, taille du fichier, annoncés à la page", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sockpit-poids-"));
+  const store = new SessionStore(join(dir, "s.db"), 0);
+  try {
+    const t = Date.now();
+    const many = store.create("gros", "manual", t, null);
+    const few = store.create("petit", "manual", t, null);
+    const ev = (i: number): ObsEvent => ({ k: "in", t: t + i, ns: "/", sid: `s${i % 50}`, ev: "move", bytes: 10 });
+    for (let b = 0; b < 40; b++) store.append(many.id, batch(Array.from({ length: 250 }, (_, i) => ev(b * 250 + i))), t + b);
+    store.append(few.id, batch(Array.from({ length: 1_000 }, (_, i) => ev(i))), t);
+    store.finish(many.id, t + 20_000);
+    store.finish(few.id, t + 20_000);
+    const [p, g] = store.list();
+    assert.equal(g.name, "gros");
+    assert.ok(g.bytes > 100_000, `gros : ${g.bytes} octets`);
+    // 10 000 événements contre 1 000 : dix fois plus lourd.
+    assert.ok(Math.abs(g.bytes / p.bytes - 10) < 0.01, `${g.bytes} / ${p.bytes}`);
+    const s = store.storage();
+    assert.ok(g.bytes + p.bytes <= s.fileBytes, "les sessions tiennent dans le fichier");
+    assert.equal(store.get(g.id)!.bytes, g.bytes);
+    // Supprimer libère de la place dans le fichier (réutilisée), sans le faire rétrécir.
+    store.delete(g.id);
+    assert.ok(store.storage().freeBytes > 0);
+    assert.ok(store.list()[0].bytes < g.bytes);
+  } finally {
+    store.db.close();
+  }
+
+  const { c, post, api } = await start();
+  try {
+    const st = (await api("GET", "/api/storage")).json() as { fileBytes: number; freeBytes: number };
+    assert.ok(st.fileBytes > 0);
+    await post(batch([move(), move()]));
+    const s = (await api("POST", "/api/sessions/freeze")).json() as SessionInfo;
+    assert.ok(s.bytes > 0, "taille dans la réponse");
+    assert.ok(((await api("GET", "/api/sessions")).json() as SessionInfo[])[0].bytes > 0);
+  } finally {
+    await c.close();
+  }
+});
+
+test("un enregistrement qui commence demande un instantané au module (état des groupes dès le début)", async () => {
+  const { c, post, api } = await start();
+  try {
+    await post(batch([move()]));
+    assert.equal((await post(batch([move()]))).json().snapshot, undefined);
+    await api("POST", "/api/sessions/record");
+    assert.equal((await post(batch([move()]))).json().snapshot, true, "demandé au lot suivant");
+    assert.equal((await post(batch([move()]))).json().snapshot, undefined, "une seule fois");
+  } finally {
+    await c.close();
+  }
+});
