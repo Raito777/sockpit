@@ -21,10 +21,14 @@ export interface Scenario {
   seed?: number;
   /** équipes : rooms transversales (un joueur sur trois en fait partie, en plus de son groupe de jeu) */
   parties?: number;
+  /** une room privée par joueur (sa « boîte aux lettres ») ; une partie des messages de chat y sont envoyés */
+  privateRooms?: boolean;
 }
 
 export const SMALL: Scenario = { players: 20, groups: 4, parties: 2 };
 export const LARGE: Scenario = { players: 1_000, groups: 100, parties: 15 };
+/** Un salon commun à tous les joueurs et une room privée par joueur (messages privés). */
+export const LOBBY: Scenario = { players: 50, groups: 1, privateRooms: true };
 
 /** Générateur pseudo-aléatoire rapide et reproductible (mulberry32). */
 export function rng(seed: number): () => number {
@@ -44,6 +48,8 @@ interface Player {
   group: number;
   /** équipe (room transversale, en plus du groupe de jeu), ou -1 */
   party: number;
+  /** room privée du joueur, si le scénario en donne */
+  inbox?: string;
   /** client lent : ses écritures sur le réseau attendent */
   slow: boolean;
 }
@@ -115,6 +121,7 @@ export class FakeGame {
         const unsent = p.slow && this.random() < 0.5 ? 1 + Math.floor(this.random() * 6) : undefined;
         events.push({ k: "leave", t, ns: NS, sid: p.sid, group: this.groupNames[p.group] });
         if (p.party >= 0) events.push({ k: "leave", t, ns: NS, sid: p.sid, group: this.partyNames[p.party] });
+        if (p.inbox) events.push({ k: "leave", t, ns: NS, sid: p.sid, group: p.inbox });
         events.push({ k: "disconnect", t, ns: NS, sid: p.sid, reason: this.random() < 0.5 ? "transport close" : "ping timeout", ...(unsent ? { unsent } : {}) });
         this.players.delete(p.sid);
         this.count[p.group]--;
@@ -166,12 +173,14 @@ export class FakeGame {
     };
     // Un joueur sur trois environ est aussi dans une équipe (room transversale).
     if (this.partyNames.length && this.random() < 0.35) p.party = Math.floor(this.random() * this.partyNames.length);
+    if (this.scenario.privateRooms) p.inbox = anonymousGroup(100_000 + n);
     this.players.set(p.sid, p);
     this.count[p.group]++;
     t = Math.round(t);
     events.push({ k: "connect", t, ns: NS, sid: p.sid, label: p.label });
     events.push({ k: "join", t, ns: NS, sid: p.sid, group: this.groupNames[p.group] });
     if (p.party >= 0) events.push({ k: "join", t, ns: NS, sid: p.sid, group: this.partyNames[p.party] });
+    if (p.inbox) events.push({ k: "join", t, ns: NS, sid: p.sid, group: p.inbox });
   }
 
   private partyMembers(party: number): number {
@@ -197,6 +206,13 @@ export class FakeGame {
       const bytes = 20 + Math.floor(this.random() * 80);
       events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "team-chat", bytes, id });
       events.push({ k: "bcast", t: t + 1, ns: NS, from: "server", groups: [this.partyNames[p.party]], except: [], ev: "team-chat", bytes: bytes + 18, n: this.partyMembers(p.party), cause: id });
+    } else if (r < 0.95 && this.scenario.privateRooms && this.random() < 0.5) {
+      // Message privé : envoyé à la room privée d'un autre joueur.
+      const others = [...this.players.values()];
+      const to = others[Math.floor(this.random() * others.length)];
+      const bytes = 20 + Math.floor(this.random() * 80);
+      events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "whisper", bytes, id });
+      if (to.inbox) events.push({ k: "bcast", t: t + 1, ns: NS, from: "server", groups: [to.inbox], except: [], ev: "whisper", bytes: bytes + 18, n: 1, cause: id });
     } else if (r < 0.95) {
       const bytes = 20 + Math.floor(this.random() * 120);
       events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "chat", bytes, id });
@@ -223,7 +239,7 @@ export class FakeGame {
   private snapshot(t: number): Snapshot {
     return {
       t,
-      namespaces: { [NS]: { sockets: [...this.players.values()].map((p) => ({ sid: p.sid, label: p.label, groups: p.party >= 0 ? [this.groupNames[p.group], this.partyNames[p.party]] : [this.groupNames[p.group]] })) } },
+      namespaces: { [NS]: { sockets: [...this.players.values()].map((p) => ({ sid: p.sid, label: p.label, groups: [this.groupNames[p.group], ...(p.party >= 0 ? [this.partyNames[p.party]] : []), ...(p.inbox ? [p.inbox] : [])] })) } },
     };
   }
 
@@ -247,7 +263,7 @@ export class FakeGame {
         unsent += e.unsent ?? 0;
       }
     }
-    const groups = new Set([...this.players.values()].flatMap((p) => (p.party >= 0 ? [p.group, -1 - p.party] : [p.group]))).size;
+    const groups = new Set([...this.players.values()].flatMap((p) => [String(p.group), ...(p.party >= 0 ? [`e${p.party}`] : []), ...(p.inbox ? [p.inbox] : [])])).size;
     return {
       from, to, players: this.players.size, groups, types: [...types.values()],
       wire: { delayed, maxWaitMs, unsent },

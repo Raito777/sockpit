@@ -12,12 +12,13 @@ import EventDetail from "./components/EventDetail.vue";
 import NetworkMap from "./components/NetworkMap.vue";
 import SessionBar from "./components/SessionBar.vue";
 import { useSockpit } from "./composables/useSockpit.js";
-import { LARGE, SMALL } from "./data/generator.js";
+import { LARGE, LOBBY, SMALL } from "./data/generator.js";
 import { KINDS, KIND_LABELS, clock } from "./data/describe.js";
 
 const s = useSockpit();
-const which = ref<"small" | "large">("small");
-const start = () => s.startFake(which.value === "small" ? SMALL : LARGE);
+const which = ref<"small" | "large" | "lobby">("small");
+const SCENARIOS = { small: SMALL, large: LARGE, lobby: LOBBY };
+const start = () => s.startFake(SCENARIOS[which.value]);
 
 /** Le collecteur répond-il ? (page servie par lui, ou relayée par Vite en développement) */
 async function collectorAvailable(): Promise<boolean> {
@@ -80,6 +81,7 @@ function toggleKind(k: (typeof KINDS)[number]) {
         <select v-model="which" @change="start">
           <option value="small">20 joueurs, 4 groupes</option>
           <option value="large">1 000 joueurs, 100 groupes</option>
+          <option value="lobby">50 joueurs, salon commun + rooms privées</option>
         </select>
       </label>
       <button v-if="s.live.value" @click="s.pause">⏸ Pause</button>
