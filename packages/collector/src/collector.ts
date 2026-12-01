@@ -34,6 +34,7 @@ import { SessionStore, type SessionInfo, type SessionKind, type SessionOrigin } 
 import { registerMcp, type McpWriteActions } from "./mcp.js";
 import { QueryError } from "./queries.js";
 import { summaryMarkdown } from "./derive.js";
+import { registerAuth, registerSecurityHeaders, type Auth, type AuthOptions } from "./auth.js";
 
 export interface CollectorOptions {
   /** jeton attendu dans `Authorization: Bearer …` sur /ingest ; absent = pas de vérification */
@@ -64,6 +65,13 @@ export interface CollectorOptions {
   /** conservation des sessions terminées. Défaut : 30 jours et 10 sessions (les plus anciennes partent). */
   retentionMs?: number;
   maxSessions?: number;
+  /**
+   * Accès à la page et à son API : sans mot de passe, noms d'hôte locaux seulement ; avec
+   * `password`, écran de connexion et cookie de session (auth.ts).
+   */
+  auth?: AuthOptions;
+  /** derrière un proxy inverse (HTTPS) : croire `X-Forwarded-For` / `X-Forwarded-Proto`. Défaut : false. */
+  trustProxy?: boolean;
   /** serveur MCP sur `/mcp` (actif par défaut) ; false pour le couper */
   mcp?: false | {
     /** jeton exigé (Authorization: Bearer …) ; absent = noms d'hôte locaux seulement */
@@ -94,6 +102,7 @@ export interface Collector {
   viewers(): number;
   stats(): { agents: AgentSummary[]; stored: number; storedEvents: number; viewers: number; rejected: number };
   sessions: SessionStore;
+  auth: Auth;
   close(): Promise<void>;
 }
 
@@ -114,7 +123,13 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   const maxSessions = options.maxSessions ?? 10;
   const store = new SessionStore(options.dataPath ?? ":memory:");
 
-  const app = Fastify({ logger: options.logger ?? false, bodyLimit: options.bodyLimit ?? 16 * 1024 * 1024 }).withTypeProvider<TypeBoxTypeProvider>();
+  const app = Fastify({
+    logger: options.logger ?? false,
+    bodyLimit: options.bodyLimit ?? 16 * 1024 * 1024,
+    trustProxy: options.trustProxy ?? false,
+  }).withTypeProvider<TypeBoxTypeProvider>();
+  registerSecurityHeaders(app);
+  const auth = await registerAuth(app, options.auth);
 
   /* ----- État ----- */
 
@@ -523,6 +538,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     viewers: () => sockets.size,
     stats: () => ({ agents: [...agents.values()], stored: blackBox.length - head, storedEvents, viewers: sockets.size, rejected }),
     sessions: store,
+    auth,
     async close() {
       clearInterval(pump);
       clearInterval(sessionTimer);
