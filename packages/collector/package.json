@@ -14,8 +14,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "start": "node --disable-warning=ExperimentalWarning dist/main.js",
-    "dev": "tsx --conditions=source --disable-warning=ExperimentalWarning src/main.ts",
-    "test": "tsx --conditions=source --disable-warning=ExperimentalWarning --test test/*.test.ts",
+    "dev": "tsx --conditions=@sockpit/source --disable-warning=ExperimentalWarning src/main.ts",
+    "test": "tsx --conditions=@sockpit/source --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

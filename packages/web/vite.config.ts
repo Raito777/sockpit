@@ -4,8 +4,8 @@ import vue from "@vitejs/plugin-vue";
 
 export default defineConfig({
   plugins: [vue()],
-  // @sockpit/protocol est pris dans ses sources TypeScript (condition « source »), sans compilation préalable.
-  resolve: { conditions: ["source", ...defaultClientConditions] },
+  // @sockpit/protocol est pris dans ses sources TypeScript (condition « @sockpit/source »), sans compilation préalable.
+  resolve: { conditions: ["@sockpit/source", ...defaultClientConditions] },
   // En développement, le collecteur (npm run collector, port 4700) est relayé : la page s'y branche
   // s'il tourne, sinon elle prend le faux jeu.
   server: {

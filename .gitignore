@@ -10,3 +10,4 @@ packages/collector/data/
 docs/
 CLAUDE.md
 *.bundle
+packages/agent/.flatten-*/

@@ -1,36 +1,71 @@
 {
   "name": "@sockpit/agent",
-  "version": "0.0.1",
-  "private": true,
-  "description": "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic. Module d'observation (agent), sans dépendance à l'exécution.",
+  "version": "0.1.0",
+  "description": "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic. Module d'observation pour Socket.IO 4, branché sans code, sans aucune dépendance.",
+  "keywords": [
+    "socket.io",
+    "websocket",
+    "observability",
+    "debugging",
+    "recorder",
+    "replay",
+    "mcp",
+    "sockpit"
+  ],
+  "homepage": "https://github.com/sockpit/sockpit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sockpit/sockpit.git",
+    "directory": "packages/agent"
+  },
+  "bugs": {
+    "url": "https://github.com/sockpit/sockpit/issues"
+  },
   "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
-  "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "test": "tsx --conditions=source --test test/*.test.ts",
-    "typecheck": "tsc -p tsconfig.json"
-  },
-  "devDependencies": {
-    "@sockpit/protocol": "*"
-  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "@sockpit/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./register": {
-      "source": "./src/register.ts",
+      "@sockpit/source": "./src/register.ts",
       "types": "./dist/register.d.ts",
       "default": "./dist/register.js"
     }
   },
   "files": [
-    "dist"
-  ]
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "./dist/register.js"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/flatten-types.mjs",
+    "test": "tsx --conditions=@sockpit/source --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "socket.io": "^4.0.0"
+  },
+  "peerDependenciesMeta": {
+    "socket.io": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@sockpit/protocol": "*"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

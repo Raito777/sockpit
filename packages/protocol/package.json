@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "tsx --conditions=source --test test/*.test.ts",
+    "test": "tsx --conditions=@sockpit/source --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
@@ -16,7 +16,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": {
-      "source": "./src/index.ts",
+      "@sockpit/source": "./src/index.ts",
       "types": "./src/index.ts",
       "default": "./dist/index.js"
     }
