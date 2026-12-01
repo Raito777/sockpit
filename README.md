@@ -28,7 +28,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les quatre paquets
-npm test            # 91 tests : format (4), module (44), collecteur (12, dont un de bout en bout), page (31, Vitest)
+npm test            # 103 tests : format (4), module (44), collecteur (23, dont un de bout en bout et 3 en MCP), page (32, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
 npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
 npm run dev         # la page en développement (Vite) : http://localhost:5173
@@ -45,7 +45,7 @@ Côté jeu : `SOCKPIT_URL=http://127.0.0.1:4700/ingest` (voir « Brancher le mod
 
 ### Sessions enregistrées et relecture
 
-Le collecteur enregistre des **sessions** dans un fichier SQLite (`node:sqlite`, sans dépendance) :
+Le collecteur enregistre des **sessions** dans un fichier SQLite (`node:sqlite`) :
 
 | Comment | Ce qui est gardé |
 | --- | --- |
@@ -55,7 +55,23 @@ Le collecteur enregistre des **sessions** dans un fichier SQLite (`node:sqlite`,
 
 Dans la page, la liste « Sessions enregistrées » ouvre une session : la frise couvre toute la session, et **▶ Lire** la rejoue au curseur, au ralenti ou en accéléré (× 0,25 à × 4), avec la console, la carte et le détail. La lecture marche aussi sur le direct mis en pause (elle rejoint le direct à la fin). Les sessions sont gardées 30 jours (500 au plus). Taille : environ 18 Mo par minute avec 1 000 joueurs.
 
-API : `GET /api/sessions`, `GET /api/sessions/:id` (lots tels que le module les a envoyés), `POST /api/sessions/freeze?name=…&seconds=…`, `POST /api/sessions/record?name=…`, `POST /api/sessions/:id/stop`, `DELETE /api/sessions/:id`.
+API : `GET /api/sessions`, `GET /api/sessions/:id` (lots tels que le module les a envoyés), `GET /api/sessions/:id/summary` (résumé ; `?format=md` en Markdown), `GET /api/sessions/:id/export` (fichier SQLite de la session ; `?batches=true` avec les lots bruts), `POST /api/sessions/freeze?name=…&seconds=…`, `POST /api/sessions/record?name=…`, `POST /api/sessions/:id/stop`, `DELETE /api/sessions/:id`.
+
+### Faire analyser un enregistrement par une IA
+
+Trois façons, de la plus simple à la plus intégrée :
+
+1. **Donner le fichier** `data/sockpit.db` tel quel. Il se décrit lui-même : table `sockpit_readme` (notions, limites, exemples de requêtes), `sockpit_columns` (sens de chaque colonne), vue `last_session` (la plus récente). Les événements y sont rangés une ligne par événement (`events`), avec les appartenances aux groupes au fil du temps (`memberships`), les joueurs (`clients`), les destinataires reconstitués (vue `deliveries`) et un résumé par session (`sessions.summary`). Demander simplement « analyse le dernier enregistrement » suffit.
+2. **Exporter une session** : bouton « Exporter pour une IA » de la page (ou `GET /api/sessions/:id/export`) : un fichier avec cette seule session, sa description et son résumé. « Copier le résumé » donne le résumé en Markdown, à coller dans une conversation.
+3. **Brancher l'IA sur Sockpit** (serveur MCP sur `/mcp`, même port) :
+
+   ```bash
+   claude mcp add --transport http sockpit http://127.0.0.1:4700/mcp
+   ```
+
+   Outils en lecture : `list_sessions`, `session_summary`, `query_events` (filtres et pages), `trace` (cause et effets d'un message), `why_not_received` (pourquoi un joueur n'a pas reçu un message à un moment donné), `client_info`, `bandwidth`, `compare_sessions` ; ressource `sockpit://readme`. Requêtes prédéfinies seulement, jamais de SQL libre. Avec `SOCKPIT_MCP_WRITE=1`, l'IA peut aussi lancer un enregistrement (`start_recording`, `stop_recording`, `freeze`) ou un déclenchement (`trigger`) : 2 minutes au plus par enregistrement, 20 enregistrements et 10 déclenchements par heure, un seul enregistrement à la fois, aucune action sur le jeu. Les sessions lancées par une IA sont marquées « (IA) » dans la page.
+
+Sans jeton (`SOCKPIT_MCP_TOKEN`), `/mcp` n'accepte que les noms d'hôte locaux (une page web ne peut pas l'atteindre) ; si le collecteur écoute ailleurs qu'en local (`HOST`, image Docker), `/mcp` reste coupé tant qu'aucun jeton n'est défini (`claude mcp add … --header "Authorization: Bearer <jeton>"`).
 
 | Variable du collecteur | Rôle | Défaut |
 | --- | --- | --- |
@@ -66,6 +82,10 @@ API : `GET /api/sessions`, `GET /api/sessions/:id` (lots tels que le module les 
 | `SOCKPIT_WEB_ROOT` | dossier de la page compilée | `packages/web/dist` |
 | `SOCKPIT_DATA` | fichier SQLite des sessions | `data/sockpit.db` (`/data/sockpit.db` dans l'image) |
 | `SOCKPIT_RETENTION_DAYS` | conservation des sessions | `30` |
+| `SOCKPIT_MCP` | `off` : pas de serveur MCP | actif |
+| `SOCKPIT_MCP_TOKEN` | jeton exigé par `/mcp` ; obligatoire si `HOST` n'est pas local | aucun |
+| `SOCKPIT_MCP_HOSTS` | noms d'hôte acceptés sans jeton, en plus des noms locaux | — |
+| `SOCKPIT_MCP_WRITE` | `1` : outils qui enregistrent ou déclenchent | lecture seule |
 
 Avec Docker (une seule image, collecteur + page) :
 

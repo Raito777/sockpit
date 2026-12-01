@@ -12,6 +12,7 @@
  *   l'arrêt, ou automatiquement autour de chaque déclenchement du module (30 s avant, 30 s après).
  *   Résumé (`/summary`, JSON ou Markdown) et export d'une session en fichier SQLite autonome
  *   (`/export`), qui se décrit lui-même : à donner tel quel à une IA.
+ * - Serveur MCP (`/mcp`) : une IA interroge les sessions avec des outils prédéfinis (mcp.ts).
  * - La page compilée (packages/web/dist) est servie à la racine.
  *
  * Ne connaît que les notions génériques du format (espace, client, groupe) : rien de Socket.IO.
@@ -29,7 +30,9 @@ import type { AgentSummary, LiveMessage } from "./live.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SessionStore, type SessionInfo, type SessionKind } from "./sessions.js";
+import { SessionStore, type SessionInfo, type SessionKind, type SessionOrigin } from "./sessions.js";
+import { registerMcp, type McpWriteActions } from "./mcp.js";
+import { QueryError } from "./queries.js";
 import { summaryMarkdown } from "./derive.js";
 
 export interface CollectorOptions {
@@ -61,6 +64,23 @@ export interface CollectorOptions {
   /** conservation des sessions terminées. Défaut : 30 jours et 500 sessions. */
   retentionMs?: number;
   maxSessions?: number;
+  /** serveur MCP sur `/mcp` (actif par défaut) ; false pour le couper */
+  mcp?: false | {
+    /** jeton exigé (Authorization: Bearer …) ; absent = noms d'hôte locaux seulement */
+    token?: string;
+    /** noms d'hôte acceptés sans jeton, en plus des noms locaux */
+    allowedHosts?: string[];
+    /** outils qui enregistrent ou déclenchent (désactivés par défaut) */
+    write?: boolean;
+    /** limites de ces outils ; défaut : 2 min par enregistrement, 20 enregistrements et 10 déclenchements par heure */
+    limits?: Partial<McpWriteLimits>;
+  };
+}
+
+export interface McpWriteLimits {
+  maxRecordMs: number;
+  recordingsPerHour: number;
+  triggersPerHour: number;
 }
 
 interface Stored {
@@ -323,19 +343,26 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       .send(stream);
   });
 
-  app.post("/api/sessions/freeze", {
-    schema: { querystring: Type.Object({ name: Name, seconds: Type.Optional(Type.Integer({ minimum: 1 })) }) },
-  }, async (req, reply) => {
-    const q = req.query as { name?: string; seconds?: number };
+  /** Fige les dernières secondes de la boîte noire en session ; undefined si elle est vide. */
+  const freezeNow = (seconds: number, name: string, origin: SessionOrigin) => {
     const now = Date.now();
-    const from = now - Math.min((q.seconds ?? Infinity) * 1000, blackBoxMs);
+    const from = now - Math.min(seconds * 1000, blackBoxMs);
     const first = blackBox.slice(head).find((s) => s.at >= from);
-    if (!first) return reply.code(409).send({ error: "boîte noire vide" });
-    const s = store.create(q.name ?? "", "freeze", first.at, null);
+    if (!first) return undefined;
+    const s = store.create(name, "freeze", first.at, null, null, origin);
     copyBlackBox(s.id, from);
     store.finish(s.id, now);
     announce();
     return store.get(s.id);
+  };
+
+  app.post("/api/sessions/freeze", {
+    schema: { querystring: Type.Object({ name: Name, seconds: Type.Optional(Type.Integer({ minimum: 1 })) }) },
+  }, async (req, reply) => {
+    const q = req.query as { name?: string; seconds?: number };
+    const s = freezeNow(q.seconds ?? Infinity, q.name ?? "", "user");
+    if (!s) return reply.code(409).send({ error: "boîte noire vide" });
+    return s;
   });
 
   app.post("/api/sessions/record", { schema: { querystring: Type.Object({ name: Name }) } }, async (req) => {
@@ -372,6 +399,62 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     for (const id of agents.keys()) pendingTrigger.set(id, reason);
     return { agents: agents.size, reason };
   });
+
+  /* ----- Serveur MCP (IA) ----- */
+
+  if (options.mcp !== false) {
+    const m = options.mcp ?? {};
+    const limits: McpWriteLimits = { maxRecordMs: 120_000, recordingsPerHour: 20, triggersPerHour: 10, ...m.limits };
+    /** heures des actions de l'IA dans la dernière heure */
+    const recordings: number[] = [];
+    const triggers: number[] = [];
+    let aiRecording: number | undefined;
+    const quota = (list: number[], max: number, what: string) => {
+      const now = Date.now();
+      while (list.length && list[0] < now - 3600_000) list.shift();
+      if (list.length >= max) {
+        throw new QueryError(`limite atteinte : ${max} ${what} par heure pour une IA ; prochain possible à ${new Date(list[0] + 3600_000).toISOString()}`);
+      }
+      list.push(now);
+      return max - list.length;
+    };
+    const write: McpWriteActions | undefined = m.write ? {
+      record(name, ms) {
+        if (aiRecording !== undefined && active.has(aiRecording)) throw new QueryError(`un enregistrement lancé par une IA est déjà en cours (session ${aiRecording}) : stop_recording d'abord`);
+        const left = quota(recordings, limits.recordingsPerHour, "enregistrements");
+        const now = Date.now();
+        const until = now + Math.min(ms, limits.maxRecordMs);
+        const s = store.create(name, "manual", now, until, null, "mcp");
+        active.set(s.id, { until, kind: "manual", startedAt: now });
+        aiRecording = s.id;
+        announce();
+        return { session: s, ends_at: new Date(until).toISOString(), recordings_left_this_hour: left };
+      },
+      stop() {
+        if (aiRecording === undefined || !active.has(aiRecording)) throw new QueryError("aucun enregistrement lancé par une IA n'est en cours");
+        const id = aiRecording;
+        aiRecording = undefined;
+        finish(id, Date.now());
+        return { session: store.get(id), next: "session_summary pour la lire" };
+      },
+      freeze(seconds, name) {
+        const left = quota(recordings, limits.recordingsPerHour, "enregistrements");
+        const s = freezeNow(seconds, name, "mcp");
+        if (!s) {
+          recordings.pop();
+          throw new QueryError("boîte noire vide : aucun lot reçu du module ces dernières minutes");
+        }
+        return { session: s, recordings_left_this_hour: left };
+      },
+      trigger(reason) {
+        if (agents.size === 0) throw new QueryError("aucun module branché sur ce collecteur");
+        const left = quota(triggers, limits.triggersPerHour, "déclenchements");
+        for (const id of agents.keys()) pendingTrigger.set(id, `IA : ${reason}`.slice(0, MAX_REASON_LENGTH));
+        return { agents: agents.size, reason, triggers_left_this_hour: left, next: "une session « déclenchement » apparaît dans list_sessions dès le prochain lot du module" };
+      },
+    } : undefined;
+    registerMcp(app, store, { token: m.token, allowedHosts: m.allowedHosts, write });
+  }
 
   /* ----- Pages en direct ----- */
 

@@ -22,11 +22,14 @@
     "@fastify/static": "^11.0.0",
     "@fastify/type-provider-typebox": "^6.3.0",
     "@fastify/websocket": "^11.3.7",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@sockpit/protocol": "*",
     "fastify": "^5.12.8",
-    "typebox": "^1.4.7"
+    "typebox": "^1.4.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
     "@sockpit/agent": "*",
     "@types/ws": "^8.18.2",
     "ws": "^8.23.1"
