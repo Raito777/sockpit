@@ -17,7 +17,7 @@ import { rmSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Batch, ObsEvent } from "@sockpit/protocol";
 import { ADDED_COLUMNS, COLUMNS, DDL, META, README, SCHEMA_VERSION, VIEWS } from "./schema.js";
-import { deriveMemberships, summarize } from "./derive.js";
+import { deriveSession } from "./derive.js";
 
 export type SessionKind = "freeze" | "manual" | "trigger";
 /** qui a lancé la session : la page ou l'API, le module (déclenchement), une IA (MCP) */
@@ -57,9 +57,16 @@ const SESSION_COLUMNS = "id, name, kind, origin, reason, started_at, ended_at, u
 export class SessionStore {
   readonly db: DatabaseSync;
   private readonly st: Record<string, StatementSync>;
+  /** transaction ouverte par l'écriture des lots, validée au plus tard après `commitMs` */
+  private open = false;
+  private commitTimer: ReturnType<typeof setTimeout> | undefined;
 
-  /** `path` : fichier SQLite, ou ":memory:" (tests). */
-  constructor(readonly path: string) {
+  /**
+   * `path` : fichier SQLite, ou ":memory:" (tests). Les lots sont validés par paquets, au plus
+   * tard après `commitMs` (une validation par lot coûtait le double : les index par client et par
+   * type sont réécrits à chaque validation) ; un arrêt brutal perd au plus ce délai.
+   */
+  constructor(readonly path: string, private readonly commitMs = 1_000) {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
     migrate(this.db);
@@ -67,8 +74,8 @@ export class SessionStore {
       create: this.db.prepare("INSERT INTO sessions (name, kind, reason, started_at, until, origin) VALUES (?, ?, ?, ?, ?, ?)"),
       append: this.db.prepare("INSERT INTO batches (session_id, at, agent, seq, events, body, mode, dropped) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
       count: this.db.prepare("UPDATE sessions SET batches = batches + 1, events = events + ? WHERE id = ?"),
-      event: this.db.prepare(`INSERT INTO events (session_id, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded,
-        recipients, group_name, wait_ms, packets, unsent, reason, trigger_source, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+      event: this.db.prepare(insertEvents(1)),
+      events: this.db.prepare(insertEvents(EVENTS_PER_INSERT)),
       counter: this.db.prepare("INSERT INTO counters (session_id, agent, t_from, t_to, dir, ev, n, bytes, deliveries) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
       window: this.db.prepare(`INSERT INTO agent_windows (session_id, agent, t_from, t_to, mode, players, groups, cpu, shed, wire_delayed,
         wire_max_wait_ms, wire_unsent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
@@ -102,20 +109,48 @@ export class SessionStore {
   }
 
   create(name: string, kind: SessionKind, startedAt: number, until: number | null, reason: string | null = null, origin?: SessionOrigin): SessionInfo {
+    this.commit();
     const r = this.st.create.run(name, kind, reason, startedAt, until, origin ?? (kind === "trigger" ? "trigger" : "user"));
     return this.get(Number(r.lastInsertRowid))!;
   }
 
-  /** Un lot : gardé tel quel et rangé (événements, compteurs, instantané), dans une transaction. */
+  /** Un lot : gardé tel quel et rangé (événements, compteurs, instantané). */
   append(id: number, batch: Batch, at: number) {
-    this.transaction(() => this.appendOne(id, batch, at));
+    this.grouped(() => this.appendOne(id, batch, at));
   }
 
-  /** Plusieurs lots d'un coup (copie de la boîte noire), dans une transaction. */
+  /** Plusieurs lots d'un coup (copie de la boîte noire). */
   appendMany(id: number, items: { batch: Batch; at: number }[]) {
-    this.transaction(() => {
+    this.grouped(() => {
       for (const { batch, at } of items) this.appendOne(id, batch, at);
     });
+  }
+
+  /** Écriture dans la transaction groupée (ouverte au besoin, validée par une minuterie). */
+  private grouped(fn: () => void) {
+    if (!this.open) {
+      this.db.exec("BEGIN");
+      this.open = true;
+      this.commitTimer = setTimeout(() => this.commit(), this.commitMs);
+      this.commitTimer.unref();
+    }
+    try {
+      fn();
+    } catch (err) {
+      // Échec : tout ce qui n'était pas encore validé est perdu, plutôt qu'à moitié écrit.
+      this.open = false;
+      clearTimeout(this.commitTimer);
+      this.db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+
+  /** Valide les lots en attente (avant toute autre écriture, lecture par un autre fichier, ou arrêt). */
+  commit() {
+    if (!this.open) return;
+    clearTimeout(this.commitTimer);
+    this.open = false;
+    this.db.exec("COMMIT");
   }
 
   private appendOne(id: number, batch: Batch, at: number) {
@@ -128,7 +163,15 @@ export class SessionStore {
   private index(id: number, batch: Batch) {
     const agent = batch.agent.id;
     this.st.agent.run(id, agent, batch.agent.host, batch.agent.pid, batch.agent.lib, batch.t, batch.events.length, batch.dropped, batch.mode === "watch" ? 1 : 0);
-    for (const e of batch.events) this.st.event.run(id, ...eventRow(agent, e));
+    // Par paquets de lignes : un appel par événement coûtait le double au collecteur.
+    const events = batch.events;
+    let i = 0;
+    for (; i + EVENTS_PER_INSERT <= events.length; i += EVENTS_PER_INSERT) {
+      const params: Param[] = [];
+      for (let j = i; j < i + EVENTS_PER_INSERT; j++) params.push(id, ...eventRow(agent, events[j]));
+      this.st.events.run(...params);
+    }
+    for (; i < events.length; i++) this.st.event.run(id, ...eventRow(agent, events[i]));
     if (batch.snapshot) this.st.snapshot.run(id, agent, batch.snapshot.t, JSON.stringify(batch.snapshot));
     const c = batch.counters;
     if (c) {
@@ -139,6 +182,7 @@ export class SessionStore {
   }
 
   private transaction(fn: () => void) {
+    this.commit();
     this.db.exec("BEGIN");
     try {
       fn();
@@ -151,11 +195,13 @@ export class SessionStore {
 
   /** Début réellement couvert (premier événement copié), connu après la copie. */
   setStart(id: number, startedAt: number) {
+    this.commit();
     this.st.start.run(startedAt, id);
   }
 
   /** Fin de la session : appartenances, joueurs et résumé calculés. */
   finish(id: number, endedAt: number) {
+    this.commit();
     if (this.st.finish.run(endedAt, id).changes === 0) return;
     const s = this.get(id);
     if (s?.indexed) this.derive(id);
@@ -166,8 +212,7 @@ export class SessionStore {
     const s = this.get(id);
     if (!s) return;
     this.transaction(() => {
-      deriveMemberships(this.db, id, s.startedAt);
-      this.st.setSummary.run(JSON.stringify(summarize(this.db, id)), id);
+      this.st.setSummary.run(JSON.stringify(deriveSession(this.db, id)), id);
     });
   }
 
@@ -179,8 +224,7 @@ export class SessionStore {
       // Session en cours : appartenances et joueurs à jour, sans figer le résumé.
       let sum: Record<string, unknown> = {};
       this.transaction(() => {
-        deriveMemberships(this.db, id, s.startedAt);
-        sum = summarize(this.db, id);
+        sum = deriveSession(this.db, id);
       });
       return sum;
     }
@@ -230,6 +274,7 @@ export class SessionStore {
   }
 
   delete(id: number): boolean {
+    this.commit();
     return this.st.delete.run(id).changes > 0;
   }
 
@@ -250,6 +295,7 @@ export class SessionStore {
     const s = this.get(id);
     if (!s) throw new Error("session inconnue");
     if (s.endedAt !== null && s.indexed) this.summary(id); // résumé présent
+    this.commit();
     // Base en mémoire (tests) : copiée d'abord dans un fichier pour pouvoir l'attacher.
     let source = this.path;
     if (source === ":memory:") {
@@ -282,6 +328,7 @@ export class SessionStore {
   }
 
   close() {
+    this.commit();
     this.db.close();
   }
 }
@@ -310,6 +357,12 @@ function migrate(db: DatabaseSync) {
 }
 
 type Param = string | number | null;
+
+/** Lignes par instruction INSERT (21 colonnes chacune : sous la limite de 32 766 paramètres). */
+const EVENTS_PER_INSERT = 64;
+
+const insertEvents = (rows: number) => `INSERT INTO events (session_id, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded,
+  recipients, group_name, wait_ms, packets, unsent, reason, trigger_source, label) VALUES ${Array(rows).fill(`(${Array(21).fill("?").join(", ")})`).join(", ")}`;
 
 /** Une ligne de `events` (sans `session_id`). */
 function eventRow(agent: string, e: ObsEvent): Param[] {

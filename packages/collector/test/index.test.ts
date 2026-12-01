@@ -111,6 +111,10 @@ test("le fichier se décrit lui-même : description, colonnes, vues, résumé", 
     assert.deepEqual(sum.anomalies.shed, ["wire"]);
     assert.equal(sum.triggers[0].reason, "score incohérent");
     assert.ok(sum.notes.length >= 3);
+    // D est sorti de son seul groupe sans se déconnecter : signalé.
+    assert.deepEqual(sum.clients_without_group.map((c: { sid: string }) => c.sid), ["D"]);
+    assert.ok(sum.notes.some((n: string) => /D est toujours connecté mais n'est plus dans aucun groupe/.test(n)));
+    assert.equal(sum.top_direct_recipients[0].sid, "A");
   } finally {
     store.close();
   }

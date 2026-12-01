@@ -231,7 +231,8 @@ anonymes ; noms des groupes (rooms) remplacés par une empreinte, sauf si le jeu
 1. \`SELECT * FROM last_session;\` — la dernière session enregistrée (la plus récente). C'est presque
    toujours celle qu'on veut analyser.
 2. \`SELECT summary FROM sessions WHERE id = (SELECT id FROM last_session);\` — un résumé précalculé
-   (JSON) : durée, joueurs, groupes, types les plus lourds, plus gros émetteurs, déclenchements, anomalies.
+   (JSON) : durée, joueurs, groupes, types les plus lourds, plus gros émetteurs et destinataires,
+   déclenchements, joueurs sortis de tous leurs groupes, anomalies, et \`notes\` en clair (à lire d'abord).
 3. \`SELECT * FROM session_overview ORDER BY id DESC;\` — toutes les sessions, une ligne chacune.
 4. \`SELECT table_name, column_name, description FROM sockpit_columns;\` — le sens de chaque colonne.
 
@@ -260,8 +261,16 @@ anonymes ; noms des groupes (rooms) remplacés par une empreinte, sauf si le jeu
   (\`memberships\`). Une appartenance dont le début ou la fin n'a pas été vu porte \`from_exact = 0\` ou
   \`to_exact = 0\` : elle est déduite d'un instantané ou du début de la session.
 - \`bytes\` est une estimation de la taille JSON, pas la taille exacte sur le réseau.
-- « Reçu » veut dire « écrit sur le réseau par le serveur » : sans événement \`wire\`, l'écriture a été
-  immédiate. Le serveur ne sait pas si le client a lu le message.
+- « Reçu » veut dire « écrit sur le réseau par le serveur ». Le serveur ne sait pas si le client a lu le
+  message. Une écriture retardée puis faite donne un événement \`wire\` ; une écriture **bloquée jusqu'au
+  départ du client** n'en donne pas : elle apparaît seulement à la déconnexion (\`disconnect.unsent\`,
+  \`clients.unsent\` : paquets restés dans la file d'envoi, ce sont les derniers envois à ce client).
+- \`bcast.sender\` est déduit : une diffusion qui exclut un seul client est attribuée à ce client
+  (\`socket.to(room)\` exclut l'émetteur). Si cette diffusion n'a pas de \`cause\` (elle ne répond pas à
+  un message de ce client), c'est plutôt une exclusion explicite (\`except\`) faite par le serveur.
+- Des sessions peuvent se recouvrir (un déclenchement pendant un enregistrement, par exemple) : leurs
+  événements sont alors en double, chacun dans sa session. \`summary.overlapping_sessions\` les cite.
+- Noms des groupes anonymisés : la « room 3 » d'un message d'erreur ne peut pas être retrouvée.
 - En veille (\`batches.mode = 'watch'\`), le module n'envoie que des compteurs (\`counters\`) : pas de détail
   par message pour ces périodes. \`batches.dropped\` > 0 : événements perdus par le module.
 - \`agent_windows.shed\` : fonctions coupées par le plafond de coût du module (\`wire\` = écriture sur le
@@ -337,7 +346,7 @@ export const COLUMNS: [table: string, column: string, description: string, unit?
   ["events", "bytes", d(InSchema, "bytes"), "octets"],
   ["events", "msg_id", d(InSchema, "id")],
   ["events", "cause", d(OutSchema, "cause")],
-  ["events", "sender", `diffusion : ${d(BcastSchema, "from")}`],
+  ["events", "sender", `diffusion : ${d(BcastSchema, "from")} — déduit d'une exclusion d'un seul client ; sans \`cause\`, c'est plutôt une exclusion explicite (except)`],
   ["events", "targets", `diffusion, JSON : ${d(BcastSchema, "groups")}`],
   ["events", "excluded", `diffusion, JSON : ${d(BcastSchema, "except")}`],
   ["events", "recipients", `diffusion : ${d(BcastSchema, "n")}`],

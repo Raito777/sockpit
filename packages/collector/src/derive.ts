@@ -33,8 +33,10 @@ interface ClientRow {
   connectedAt: number | null; disconnectedAt: number | null; reason: string | null; unsent: number | null;
 }
 
+interface Activity { agent: string; ns: string; sid: string; first: number; last: number; messagesIn: number; bytesIn: number }
+
 /** Reconstitue `memberships` et `clients` d'une session (remplace ce qui existait). */
-export function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: number) {
+function deriveMemberships(db: DatabaseSync, sessionId: number, sessionStart: number, activity: Map<string, Activity>) {
   const facts: Fact[] = [];
   let order = 0;
   const rows = db.prepare(`SELECT t, agent, kind, ns, sid, group_name, label, reason, unsent FROM events
@@ -140,117 +142,213 @@ export function deriveMemberships(db: DatabaseSync, sessionId: number, sessionSt
 
   // Joueurs : ceux vus dans les faits, plus tous ceux qui apparaissent dans un événement.
   db.prepare("DELETE FROM clients WHERE session_id = ?").run(sessionId);
-  const activity = db.prepare(`SELECT agent, ns, sid, min(t) AS first_seen, max(t) AS last_seen,
-      sum(kind = 'in') AS messages_in, coalesce(sum(CASE WHEN kind = 'in' THEN bytes END), 0) AS bytes_in
-    FROM events WHERE session_id = ? AND sid IS NOT NULL GROUP BY agent, ns, sid`).all(sessionId) as {
-    agent: string; ns: string; sid: string; first_seen: number; last_seen: number; messages_in: number; bytes_in: number;
-  }[];
   const insClient = db.prepare(`INSERT INTO clients (session_id, agent, ns, sid, label, connected_at, disconnected_at, disconnect_reason, unsent,
     first_seen, last_seen, messages_in, bytes_in) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const seen = new Set<string>();
-  for (const a of activity) {
-    const k = clientKey(a.agent, a.ns, a.sid);
+  for (const [k, a] of activity) {
     seen.add(k);
     const c = clients.get(k);
     insClient.run(sessionId, a.agent, a.ns, a.sid, c?.label ?? null, c?.connectedAt ?? null, c?.disconnectedAt ?? null, c?.reason ?? null,
-      c?.unsent ?? null, a.first_seen, a.last_seen, a.messages_in, a.bytes_in);
+      c?.unsent ?? null, a.first, a.last, a.messagesIn, a.bytesIn);
   }
   for (const [k, c] of clients) {
     if (seen.has(k)) continue;
     insClient.run(sessionId, c.agent, c.ns, c.sid, c.label, c.connectedAt, c.disconnectedAt, c.reason, c.unsent, null, null, 0, 0);
   }
+  return { memberships: out, clients };
 }
 
 const iso = (t: number | null | undefined) => (t == null ? null : new Date(t).toISOString());
 
-/** Résumé d'une session, pour une personne ou une IA. */
-export function summarize(db: DatabaseSync, sessionId: number): Record<string, unknown> {
-  const s = db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) as {
+interface ScanRow {
+  id: number; t: number; agent: string; kind: string; ns: string | null; sid: string | null; ev: string | null; bytes: number | null;
+  recipients: number | null; wait_ms: number | null; unsent: number | null; reason: string | null; trigger_source: string | null;
+}
+
+const fromArray = (r: unknown[]): ScanRow => ({
+  id: r[0] as number, t: r[1] as number, agent: r[2] as string, kind: r[3] as string, ns: r[4] as string | null, sid: r[5] as string | null,
+  ev: r[6] as string | null, bytes: r[7] as number | null, recipients: r[8] as number | null, wait_ms: r[9] as number | null,
+  unsent: r[10] as number | null, reason: r[11] as string | null, trigger_source: r[12] as string | null,
+});
+
+/** Au-delà de cette taille, un message est signalé comme gros dans le résumé. */
+const BIG_MESSAGE = 100 * 1024;
+
+/**
+ * Calcule appartenances, joueurs et résumé d'une session en un seul passage sur ses événements
+ * (la session entière peut compter plus d'un million d'événements). Renvoie le résumé.
+ */
+export function deriveSession(db: DatabaseSync, sessionId: number): Record<string, unknown> {
+  const s = db.prepare("SELECT id, name, kind, origin, reason, started_at, ended_at, events FROM sessions WHERE id = ?").get(sessionId) as {
     id: number; name: string; kind: string; origin: string; reason: string | null; started_at: number; ended_at: number | null; events: number;
   };
-  const one = <T>(sql: string, ...args: (string | number)[]) => db.prepare(sql).get(sessionId, ...args) as T;
-  const all = <T>(sql: string, ...args: (string | number)[]) => db.prepare(sql).all(sessionId, ...args) as T[];
+  const key = (agent: string, ns: string, sid: string) => `${agent}\u0000${ns}\u0000${sid}`;
+  const activity = new Map<string, Activity>();
+  const byKind: Record<string, number> = {};
+  const types = new Map<string, { dir: string; ev: string; n: number; bytes: number; deliveries: number; delivered_bytes: number }>();
+  /** octets reçus directement (out) par client */
+  const direct = new Map<string, { sid: string; agent: string; ns: string; n: number; bytes: number; big: number; types: Map<string, number> }>();
+  const triggers: { event_id: number; time: string | null; source: string; reason: string }[] = [];
+  let wireN = 0, wireMax: number | null = null, wireWorst: string | null = null, unsentN = 0, unsentClients = 0, large = 0, big = 0, last = -Infinity;
+  const disconnects: Record<string, number> = {};
+  // Lignes en tableaux (3 à 4 fois plus rapide que des objets), parcourues une seule fois.
+  const scan = db.prepare("SELECT id, t, agent, kind, ns, sid, ev, bytes, recipients, wait_ms, unsent, reason, trigger_source FROM events WHERE session_id = ?");
+  const arrays = typeof (scan as { setReturnArrays?: unknown }).setReturnArrays === "function";
+  if (arrays) (scan as unknown as { setReturnArrays(on: boolean): void }).setReturnArrays(true);
+  for (const raw of scan.iterate(sessionId) as Iterable<unknown>) {
+    const row = arrays ? fromArray(raw as unknown[]) : (raw as ScanRow);
+    if (row.t > last) last = row.t;
+    byKind[row.kind] = (byKind[row.kind] ?? 0) + 1;
+    if (row.sid !== null && row.ns !== null) {
+      const k = key(row.agent, row.ns, row.sid);
+      let a = activity.get(k);
+      if (!a) activity.set(k, a = { agent: row.agent, ns: row.ns, sid: row.sid, first: row.t, last: row.t, messagesIn: 0, bytesIn: 0 });
+      if (row.t < a.first) a.first = row.t;
+      if (row.t > a.last) a.last = row.t;
+      if (row.kind === "in") { a.messagesIn++; a.bytesIn += row.bytes ?? 0; }
+    }
+    switch (row.kind) {
+      case "in": case "out": case "bcast": {
+        const ev = row.ev ?? "(sans nom)";
+        const tk = `${row.kind}\u0000${ev}`;
+        let ty = types.get(tk);
+        if (!ty) types.set(tk, ty = { dir: row.kind, ev, n: 0, bytes: 0, deliveries: 0, delivered_bytes: 0 });
+        const bytes = row.bytes ?? 0;
+        const deliveries = row.kind === "out" ? 1 : row.kind === "bcast" ? (row.recipients ?? 0) : 0;
+        ty.n++;
+        ty.bytes += bytes;
+        ty.deliveries += deliveries;
+        ty.delivered_bytes += row.kind === "bcast" ? bytes * deliveries : bytes;
+        if (bytes > 524_288) large++;
+        if (bytes > BIG_MESSAGE) big++;
+        if (row.kind === "out" && row.sid !== null) {
+          const k = key(row.agent, row.ns!, row.sid);
+          let d = direct.get(k);
+          if (!d) direct.set(k, d = { sid: row.sid, agent: row.agent, ns: row.ns!, n: 0, bytes: 0, big: 0, types: new Map() });
+          d.n++;
+          d.bytes += bytes;
+          if (bytes > BIG_MESSAGE) d.big++;
+          d.types.set(ev, (d.types.get(ev) ?? 0) + bytes);
+        }
+        break;
+      }
+      case "trigger": triggers.push({ event_id: row.id, time: iso(row.t), source: row.trigger_source ?? "?", reason: row.reason ?? "" }); break;
+      case "wire":
+        wireN++;
+        if (wireMax === null || (row.wait_ms ?? 0) > wireMax) { wireMax = row.wait_ms; wireWorst = row.sid; }
+        break;
+      case "disconnect":
+        disconnects[row.reason ?? "?"] = (disconnects[row.reason ?? "?"] ?? 0) + 1;
+        if (row.unsent) { unsentN += row.unsent; unsentClients++; }
+        break;
+    }
+  }
 
-  const last = one<{ t: number | null }>("SELECT max(t) AS t FROM events WHERE session_id = ?").t;
-  const end = s.ended_at ?? last ?? s.started_at;
+  const { memberships, clients } = deriveMemberships(db, sessionId, s.started_at, activity);
+  const labelOf = (agent: string, ns: string, sid: string) => clients.get(key(agent, ns, sid))?.label ?? null;
+  const end = s.ended_at ?? (Number.isFinite(last) ? last : s.started_at);
   const durationS = Math.max(0, (end - s.started_at) / 1000);
 
-  const byKind = Object.fromEntries(all<{ kind: string; n: number }>("SELECT kind, count(*) AS n FROM events WHERE session_id = ? GROUP BY kind ORDER BY n DESC").map((r) => [r.kind, r.n]));
-  const types = all<{ dir: string; ev: string; n: number; bytes: number; deliveries: number; delivered_bytes: number }>(`
-    SELECT kind AS dir, coalesce(ev, '(sans nom)') AS ev, count(*) AS n, coalesce(sum(bytes), 0) AS bytes,
-      sum(CASE kind WHEN 'out' THEN 1 WHEN 'bcast' THEN recipients ELSE 0 END) AS deliveries,
-      coalesce(sum(CASE kind WHEN 'bcast' THEN bytes * recipients ELSE bytes END), 0) AS delivered_bytes
-    FROM events WHERE session_id = ? AND kind IN ('in', 'out', 'bcast') GROUP BY kind, ev ORDER BY delivered_bytes DESC`);
-  const senders = all<{ sid: string; label: string | null; messages: number; bytes: number }>(`
-    SELECT e.sid, c.label, count(*) AS messages, coalesce(sum(e.bytes), 0) AS bytes FROM events e
-    LEFT JOIN clients c ON c.session_id = e.session_id AND c.agent = e.agent AND c.ns = e.ns AND c.sid = e.sid
-    WHERE e.session_id = ? AND e.kind = 'in' GROUP BY e.agent, e.ns, e.sid ORDER BY messages DESC LIMIT 10`);
-  const triggers = all<{ id: number; t: number; source: string; reason: string }>(
-    "SELECT id, t, trigger_source AS source, reason FROM events WHERE session_id = ? AND kind = 'trigger' ORDER BY t");
-  const agents = all<{ agent: string; host: string; lib: string; batches: number; dropped: number; watch_batches: number }>(
-    "SELECT agent, host, lib, batches, dropped, watch_batches FROM session_agents WHERE session_id = ?");
-  const wire = one<{ n: number; max: number | null; worst: string | null }>(
-    "SELECT count(*) AS n, max(wait_ms) AS max, (SELECT sid FROM events WHERE session_id = ?1 AND kind = 'wire' ORDER BY wait_ms DESC LIMIT 1) AS worst FROM events WHERE session_id = ?1 AND kind = 'wire'");
-  const unsent = one<{ n: number | null; clients: number }>(
-    "SELECT sum(unsent) AS n, count(unsent) AS clients FROM events WHERE session_id = ? AND kind = 'disconnect' AND unsent > 0");
-  const disconnects = Object.fromEntries(all<{ reason: string; n: number }>(
-    "SELECT coalesce(reason, '?') AS reason, count(*) AS n FROM events WHERE session_id = ? AND kind = 'disconnect' GROUP BY reason ORDER BY n DESC").map((r) => [r.reason, r.n]));
-  const large = one<{ n: number }>("SELECT count(*) AS n FROM events WHERE session_id = ? AND kind IN ('in', 'out', 'bcast') AND bytes > 524288").n;
-  const shed = all<{ shed: string }>("SELECT DISTINCT shed FROM agent_windows WHERE session_id = ? AND shed IS NOT NULL").flatMap((r) => JSON.parse(r.shed) as string[]);
-  const clients = one<{ n: number; labelled: number }>("SELECT count(*) AS n, count(label) AS labelled FROM clients WHERE session_id = ?");
-  const groups = one<{ n: number }>("SELECT count(DISTINCT agent || ns || group_name) AS n FROM memberships WHERE session_id = ?").n;
-  const unknownMembership = one<{ n: number }>(`SELECT count(*) AS n FROM clients c WHERE c.session_id = ? AND NOT EXISTS (
-    SELECT 1 FROM memberships m WHERE m.session_id = c.session_id AND m.agent = c.agent AND m.ns = c.ns AND m.sid = c.sid)`).n;
-  const snapshots = one<{ n: number }>("SELECT count(*) AS n FROM snapshots WHERE session_id = ?").n;
+  const typeList = [...types.values()].sort((x, y) => y.delivered_bytes - x.delivered_bytes);
+  const totalDelivered = typeList.reduce((a, r) => a + r.delivered_bytes, 0);
+  const deliveries = typeList.reduce((a, r) => a + r.deliveries, 0);
+  const senders = [...activity.values()].filter((a) => a.messagesIn > 0).sort((x, y) => y.messagesIn - x.messagesIn).slice(0, 10)
+    .map((a) => ({ sid: a.sid, label: labelOf(a.agent, a.ns, a.sid), messages: a.messagesIn, bytes: a.bytesIn }));
+  const recipients = [...direct.values()].sort((x, y) => y.bytes - x.bytes).slice(0, 10).map((d) => ({
+    sid: d.sid, label: labelOf(d.agent, d.ns, d.sid), messages: d.n, bytes: d.bytes, big_messages: d.big,
+    share_of_delivered_bytes: totalDelivered ? Math.round((d.bytes / totalDelivered) * 1000) / 10 : 0,
+    main_type: [...d.types.entries()].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null,
+  }));
+
+  // Joueurs toujours connectés mais sortis de tous leurs groupes (ils ne reçoivent plus les diffusions).
+  const byClient = new Map<string, Membership[]>();
+  for (const m of memberships) {
+    const k = key(m.agent, m.ns, m.sid);
+    const list = byClient.get(k) ?? [];
+    list.push(m);
+    byClient.set(k, list);
+  }
+  const groupless: { sid: string; label: string | null; since: string | null; last_group: string }[] = [];
+  for (const [k, list] of byClient) {
+    const c = clients.get(k);
+    if (c?.disconnectedAt != null || list.some((m) => m.to === null)) continue;
+    const lastExit = list.reduce((x, y) => ((y.to ?? 0) > (x.to ?? 0) ? y : x));
+    groupless.push({ sid: lastExit.sid, label: c?.label ?? null, since: iso(lastExit.to), last_group: lastExit.group });
+  }
+
+  const agents = db.prepare("SELECT agent, host, lib, batches, dropped, watch_batches, last_t FROM session_agents WHERE session_id = ?").all(sessionId) as {
+    agent: string; host: string; lib: string; batches: number; dropped: number; watch_batches: number; last_t: number;
+  }[];
+  const silent = s.ended_at === null ? [] : agents.filter((a) => s.ended_at! - a.last_t > 5_000);
+  const shed = (db.prepare("SELECT DISTINCT shed FROM agent_windows WHERE session_id = ? AND shed IS NOT NULL").all(sessionId) as { shed: string }[])
+    .flatMap((r) => JSON.parse(r.shed) as string[]);
+  const snapshots = (db.prepare("SELECT count(*) AS n FROM snapshots WHERE session_id = ?").get(sessionId) as { n: number }).n;
+  const overlaps = db.prepare(`SELECT id, kind FROM sessions WHERE id != ?1 AND started_at < ?3 AND coalesce(ended_at, until, started_at) > ?2 ORDER BY id`)
+    .all(sessionId, s.started_at, end) as { id: number; kind: string }[];
+  const groups = new Set(memberships.map((m) => `${m.agent}\u0000${m.ns}\u0000${m.group}`)).size;
+  const unknownMembership = [...clients.keys(), ...activity.keys()].filter((k, i, all) => all.indexOf(k) === i && !byClient.has(k)).length;
+  const clientCount = new Set([...clients.keys(), ...activity.keys()]).size;
+  const labelled = [...clients.values()].filter((c) => c.label).length;
   const dropped = agents.reduce((a, r) => a + r.dropped, 0);
   const watchBatches = agents.reduce((a, r) => a + r.watch_batches, 0);
-  const deliveries = types.reduce((a, r) => a + r.deliveries, 0);
 
   const notes: string[] = [];
-  if (triggers.length) notes.push(`${triggers.length} déclenchement(s), le premier : ${triggers[0].source} — ${triggers[0].reason}`);
-  if (wire.n) notes.push(`${wire.n} écriture(s) sur le réseau retardée(s), jusqu'à ${Math.round(wire.max ?? 0)} ms (client le plus touché : ${wire.worst})`);
-  if (unsent.n) notes.push(`${unsent.n} paquet(s) jamais écrits, chez ${unsent.clients} client(s) parti(s)`);
+  if (triggers.length) notes.push(`${triggers.length} déclenchement(s), le premier à ${triggers[0].time} : ${triggers[0].source} — ${triggers[0].reason}`);
+  for (const a of silent) {
+    const fatal = triggers.some((t) => (t.source === "error" || t.source === "rejection") && Date.parse(t.time!) <= a.last_t + 1000);
+    notes.push(`le module ${a.agent} n'envoie plus rien après ${iso(a.last_t)}, ${Math.round((s.ended_at! - a.last_t) / 1000)} s avant la fin de la session${fatal ? " : le processus du jeu s'est probablement arrêté sur l'erreur" : " : processus du jeu arrêté, ou réseau coupé"}`);
+  }
+  for (const g of groupless.slice(0, 10)) notes.push(`${g.label ?? g.sid} est toujours connecté mais n'est plus dans aucun groupe depuis ${g.since} (sorti de ${g.last_group}) : il ne reçoit plus les diffusions`);
+  if (groupless.length > 10) notes.push(`${groupless.length - 10} autre(s) joueur(s) sans groupe`);
+  const heavy = recipients[0];
+  if (heavy && heavy.share_of_delivered_bytes >= 25 && clientCount > 2) {
+    notes.push(`${heavy.label ?? heavy.sid} reçoit à lui seul ${heavy.share_of_delivered_bytes} % des octets livrés (${heavy.messages} envois directs, surtout « ${heavy.main_type} »${heavy.big_messages ? `, dont ${heavy.big_messages} de plus de 100 Ko` : ""})`);
+  }
+  if (unsentN) notes.push(`${unsentN} paquet(s) jamais écrits sur le réseau, chez ${unsentClients} client(s) parti(s) : client qui ne lisait plus (une écriture bloquée jusqu'au départ n'apparaît pas comme « wire »)`);
+  if (wireN) notes.push(`${wireN} écriture(s) sur le réseau retardée(s), jusqu'à ${Math.round(wireMax ?? 0)} ms (client le plus touché : ${wireWorst})`);
   if (dropped) notes.push(`${dropped} événement(s) perdus par le module : le détail est incomplet`);
   if (watchBatches) notes.push(`${watchBatches} lot(s) en veille : périodes sans détail par message (compteurs seulement)`);
   if (shed.length) notes.push(`plafond de coût atteint : ${[...new Set(shed)].join(", ")} coupé(s) par moments`);
-  if (large) notes.push(`${large} message(s) de plus de 512 Kio`);
+  if (big) notes.push(`${big} message(s) de plus de 100 Ko${large ? `, dont ${large} de plus de 512 Kio (seuil de déclenchement du module)` : ""}`);
   if (snapshots === 0 && unknownMembership > 0) notes.push("aucun instantané : les groupes des joueurs ne sont connus que par leurs entrées et sorties vues");
-  else if (unknownMembership > 0) notes.push(`${unknownMembership} joueur(s) sans groupe connu`);
+  else if (unknownMembership > 0) notes.push(`${unknownMembership} joueur(s) dont les groupes sont inconnus`);
+  if (overlaps.length) notes.push(`recouvre la session ${overlaps.map((o) => `${o.id} (${o.kind})`).join(", ")} : une partie des événements y est aussi`);
 
-  const top = types[0];
+  const top = typeList[0];
   const headline = [
-    `${Math.round(durationS)} s`,
-    `${clients.n} joueur(s)`,
-    `${groups} groupe(s)`,
-    `${s.events} événements`,
+    `${Math.round(durationS)} s`, `${clientCount} joueur(s)`, `${groups} groupe(s)`, `${s.events} événements`,
     top ? `type le plus lourd : ${top.dir} ${top.ev}` : null,
     triggers.length ? `déclenché : ${triggers[0].reason}` : null,
+    groupless.length ? `${groupless.length} joueur(s) sans groupe` : null,
+    unsentN ? `${unsentN} paquet(s) jamais écrits` : null,
   ].filter(Boolean).join(" · ");
 
   return {
-    session: { id: s.id, name: s.name, kind: s.kind, origin: s.origin, reason: s.reason, started: iso(s.started_at), ended: iso(s.ended_at), duration_s: Math.round(durationS * 10) / 10 },
+    session: { id: s.id, name: s.name, kind: s.kind, origin: s.origin, reason: s.reason, started: iso(s.started_at), ended: iso(s.ended_at), duration_s: round(durationS) },
     headline,
-    clients: clients.n,
-    labelled_clients: clients.labelled,
+    clients: clientCount,
+    labelled_clients: labelled,
     groups,
     events: byKind,
     deliveries,
     rates_per_s: durationS > 0 ? {
-      events: round(s.events / durationS),
-      in: round((byKind.in ?? 0) / durationS),
-      deliveries: round(deliveries / durationS),
-      delivered_bytes: round(types.reduce((a, r) => a + r.delivered_bytes, 0) / durationS),
+      events: round(s.events / durationS), in: round((byKind.in ?? 0) / durationS),
+      deliveries: round(deliveries / durationS), delivered_bytes: round(totalDelivered / durationS),
     } : null,
-    top_types: types.slice(0, 10),
+    top_types: typeList.slice(0, 10),
     top_senders: senders,
-    triggers: triggers.map((t) => ({ event_id: t.id, time: iso(t.t), source: t.source, reason: t.reason })),
+    top_direct_recipients: recipients,
+    triggers,
+    clients_without_group: groupless,
     anomalies: {
-      wire_delayed: wire.n, wire_max_wait_ms: wire.max, wire_worst_client: wire.worst,
-      unsent_packets: unsent.n ?? 0, dropped_events: dropped, watch_batches: watchBatches,
-      shed: [...new Set(shed)], large_messages: large, disconnects_by_reason: disconnects,
-      clients_without_known_group: unknownMembership, snapshots,
+      wire_delayed: wireN, wire_max_wait_ms: wireMax, wire_worst_client: wireWorst,
+      unsent_packets: unsentN, dropped_events: dropped, watch_batches: watchBatches,
+      shed: [...new Set(shed)], big_messages_over_100k: big, large_messages: large, disconnects_by_reason: disconnects,
+      clients_without_group: groupless.length, clients_without_known_group: unknownMembership, snapshots,
+      silent_agents: silent.map((a) => ({ agent: a.agent, last_seen: iso(a.last_t) })),
     },
-    agents,
+    overlapping_sessions: overlaps.map((o) => o.id),
+    agents: agents.map(({ last_t, ...a }) => ({ ...a, last_seen: iso(last_t) })),
     notes,
   };
 }
@@ -279,6 +377,10 @@ export function summaryMarkdown(sum: Record<string, unknown>): string {
   lines.push("", "## Plus gros émetteurs", "", "| client | nom | messages | octets |", "| --- | --- | --- | --- |");
   for (const t of sum.top_senders as { sid: string; label: string | null; messages: number; bytes: number }[]) {
     lines.push(`| ${t.sid} | ${t.label ?? ""} | ${t.messages} | ${t.bytes} |`);
+  }
+  lines.push("", "## Plus gros destinataires (envois directs)", "", "| client | nom | envois | octets | part des octets livrés | type principal |", "| --- | --- | --- | --- | --- | --- |");
+  for (const t of (sum.top_direct_recipients ?? []) as { sid: string; label: string | null; messages: number; bytes: number; share_of_delivered_bytes: number; main_type: string | null }[]) {
+    lines.push(`| ${t.sid} | ${t.label ?? ""} | ${t.messages} | ${t.bytes} | ${t.share_of_delivered_bytes} % | ${t.main_type ?? ""} |`);
   }
   const triggers = sum.triggers as { time: string; source: string; reason: string }[];
   if (triggers.length) {
