@@ -178,31 +178,35 @@ const BIG_MESSAGE = 100 * 1024;
  * Calcule appartenances, joueurs et résumé d'une session en un seul passage sur ses événements
  * (la session entière peut compter plus d'un million d'événements). Renvoie le résumé.
  */
-export function deriveSession(db: DatabaseSync, sessionId: number): Record<string, unknown> {
-  const s = db.prepare("SELECT id, name, kind, origin, reason, started_at, ended_at, events FROM sessions WHERE id = ?").get(sessionId) as {
-    id: number; name: string; kind: string; origin: string; reason: string | null; started_at: number; ended_at: number | null; events: number;
-  };
-  const key = (agent: string, ns: string, sid: string) => `${agent}\u0000${ns}\u0000${sid}`;
-  const activity = new Map<string, Activity>();
-  const byKind: Record<string, number> = {};
-  const types = new Map<string, { dir: string; ev: string; n: number; bytes: number; deliveries: number; delivered_bytes: number }>();
+const key = (agent: string, ns: string, sid: string) => `${agent}\u0000${ns}\u0000${sid}`;
+
+/**
+ * Totaux d'une session, tenus à jour événement par événement : à l'écriture des lots (la fin de
+ * session n'a plus rien à relire), ou en relisant la table `events` (après un redémarrage).
+ */
+export class Aggregate {
+  readonly activity = new Map<string, Activity>();
+  readonly byKind: Record<string, number> = {};
+  readonly types = new Map<string, { dir: string; ev: string; n: number; bytes: number; deliveries: number; delivered_bytes: number }>();
   /** octets reçus directement (out) par client */
-  const direct = new Map<string, { sid: string; agent: string; ns: string; n: number; bytes: number; big: number; types: Map<string, number> }>();
-  const triggers: { event_id: number; time: string | null; source: string; reason: string }[] = [];
-  let wireN = 0, wireMax: number | null = null, wireWorst: string | null = null, unsentN = 0, unsentClients = 0, large = 0, big = 0, last = -Infinity;
-  const disconnects: Record<string, number> = {};
-  // Lignes en tableaux (3 à 4 fois plus rapide que des objets), parcourues une seule fois.
-  const scan = db.prepare("SELECT id, t, agent, kind, ns, sid, ev, bytes, recipients, wait_ms, unsent, reason, trigger_source FROM events WHERE session_id = ?");
-  const arrays = typeof (scan as { setReturnArrays?: unknown }).setReturnArrays === "function";
-  if (arrays) (scan as unknown as { setReturnArrays(on: boolean): void }).setReturnArrays(true);
-  for (const raw of scan.iterate(sessionId) as Iterable<unknown>) {
-    const row = arrays ? fromArray(raw as unknown[]) : (raw as ScanRow);
-    if (row.t > last) last = row.t;
-    byKind[row.kind] = (byKind[row.kind] ?? 0) + 1;
+  readonly direct = new Map<string, { sid: string; agent: string; ns: string; n: number; bytes: number; big: number; types: Map<string, number> }>();
+  readonly disconnects: Record<string, number> = {};
+  wireN = 0;
+  wireMax: number | null = null;
+  wireWorst: string | null = null;
+  unsentN = 0;
+  unsentClients = 0;
+  large = 0;
+  big = 0;
+  last = -Infinity;
+
+  add(row: Omit<ScanRow, "id">) {
+    if (row.t > this.last) this.last = row.t;
+    this.byKind[row.kind] = (this.byKind[row.kind] ?? 0) + 1;
     if (row.sid !== null && row.ns !== null) {
       const k = key(row.agent, row.ns, row.sid);
-      let a = activity.get(k);
-      if (!a) activity.set(k, a = { agent: row.agent, ns: row.ns, sid: row.sid, first: row.t, last: row.t, messagesIn: 0, bytesIn: 0 });
+      let a = this.activity.get(k);
+      if (!a) this.activity.set(k, a = { agent: row.agent, ns: row.ns, sid: row.sid, first: row.t, last: row.t, messagesIn: 0, bytesIn: 0 });
       if (row.t < a.first) a.first = row.t;
       if (row.t > a.last) a.last = row.t;
       if (row.kind === "in") { a.messagesIn++; a.bytesIn += row.bytes ?? 0; }
@@ -211,20 +215,20 @@ export function deriveSession(db: DatabaseSync, sessionId: number): Record<strin
       case "in": case "out": case "bcast": {
         const ev = row.ev ?? "(sans nom)";
         const tk = `${row.kind}\u0000${ev}`;
-        let ty = types.get(tk);
-        if (!ty) types.set(tk, ty = { dir: row.kind, ev, n: 0, bytes: 0, deliveries: 0, delivered_bytes: 0 });
+        let ty = this.types.get(tk);
+        if (!ty) this.types.set(tk, ty = { dir: row.kind, ev, n: 0, bytes: 0, deliveries: 0, delivered_bytes: 0 });
         const bytes = row.bytes ?? 0;
         const deliveries = row.kind === "out" ? 1 : row.kind === "bcast" ? (row.recipients ?? 0) : 0;
         ty.n++;
         ty.bytes += bytes;
         ty.deliveries += deliveries;
         ty.delivered_bytes += row.kind === "bcast" ? bytes * deliveries : bytes;
-        if (bytes > 524_288) large++;
-        if (bytes > BIG_MESSAGE) big++;
+        if (bytes > 524_288) this.large++;
+        if (bytes > BIG_MESSAGE) this.big++;
         if (row.kind === "out" && row.sid !== null) {
           const k = key(row.agent, row.ns!, row.sid);
-          let d = direct.get(k);
-          if (!d) direct.set(k, d = { sid: row.sid, agent: row.agent, ns: row.ns!, n: 0, bytes: 0, big: 0, types: new Map() });
+          let d = this.direct.get(k);
+          if (!d) this.direct.set(k, d = { sid: row.sid, agent: row.agent, ns: row.ns!, n: 0, bytes: 0, big: 0, types: new Map() });
           d.n++;
           d.bytes += bytes;
           if (bytes > BIG_MESSAGE) d.big++;
@@ -232,17 +236,39 @@ export function deriveSession(db: DatabaseSync, sessionId: number): Record<strin
         }
         break;
       }
-      case "trigger": triggers.push({ event_id: row.id, time: iso(row.t), source: row.trigger_source ?? "?", reason: row.reason ?? "" }); break;
       case "wire":
-        wireN++;
-        if (wireMax === null || (row.wait_ms ?? 0) > wireMax) { wireMax = row.wait_ms; wireWorst = row.sid; }
+        this.wireN++;
+        if (this.wireMax === null || (row.wait_ms ?? 0) > this.wireMax) { this.wireMax = row.wait_ms; this.wireWorst = row.sid; }
         break;
       case "disconnect":
-        disconnects[row.reason ?? "?"] = (disconnects[row.reason ?? "?"] ?? 0) + 1;
-        if (row.unsent) { unsentN += row.unsent; unsentClients++; }
+        this.disconnects[row.reason ?? "?"] = (this.disconnects[row.reason ?? "?"] ?? 0) + 1;
+        if (row.unsent) { this.unsentN += row.unsent; this.unsentClients++; }
         break;
     }
   }
+
+  /** Relit la table `events` d'une session (lignes en tableaux : 3 à 4 fois plus rapide que des objets). */
+  static scan(db: DatabaseSync, sessionId: number): Aggregate {
+    const agg = new Aggregate();
+    const scan = db.prepare("SELECT id, t, agent, kind, ns, sid, ev, bytes, recipients, wait_ms, unsent, reason, trigger_source FROM events WHERE session_id = ?");
+    const arrays = typeof (scan as { setReturnArrays?: unknown }).setReturnArrays === "function";
+    if (arrays) (scan as unknown as { setReturnArrays(on: boolean): void }).setReturnArrays(true);
+    for (const raw of scan.iterate(sessionId) as Iterable<unknown>) agg.add(arrays ? fromArray(raw as unknown[]) : (raw as ScanRow));
+    return agg;
+  }
+}
+
+/**
+ * Calcule appartenances, joueurs et résumé d'une session. Avec `agg` (totaux tenus pendant
+ * l'enregistrement), sans relire les événements. Renvoie le résumé.
+ */
+export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregate = Aggregate.scan(db, sessionId)): Record<string, unknown> {
+  const s = db.prepare("SELECT id, name, kind, origin, reason, started_at, ended_at, events FROM sessions WHERE id = ?").get(sessionId) as {
+    id: number; name: string; kind: string; origin: string; reason: string | null; started_at: number; ended_at: number | null; events: number;
+  };
+  const { activity, byKind, types, direct, disconnects, wireN, wireMax, wireWorst, unsentN, unsentClients, large, big, last } = agg;
+  const triggers = (db.prepare("SELECT id, t, trigger_source, reason FROM events WHERE session_id = ? AND kind = 'trigger' ORDER BY t").all(sessionId) as
+    { id: number; t: number; trigger_source: string; reason: string }[]).map((r) => ({ event_id: r.id, time: iso(r.t), source: r.trigger_source, reason: r.reason }));
 
   const { memberships, clients } = deriveMemberships(db, sessionId, s.started_at, activity);
   const labelOf = (agent: string, ns: string, sid: string) => clients.get(key(agent, ns, sid))?.label ?? null;
@@ -336,6 +362,7 @@ export function deriveSession(db: DatabaseSync, sessionId: number): Record<strin
       deliveries: round(deliveries / durationS), delivered_bytes: round(totalDelivered / durationS),
     } : null,
     top_types: typeList.slice(0, 10),
+    all_types: typeList.slice(0, 600),
     top_senders: senders,
     top_direct_recipients: recipients,
     triggers,

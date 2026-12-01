@@ -137,7 +137,7 @@ export function trace(store: SessionStore, sessionRef: number | string | undefin
     origin = store.db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE session_id = ? AND agent = ? AND msg_id = ?`).get(sessionId, e.agent as string, e.cause as number) as Record<string, unknown> | undefined;
   }
   const effects = origin
-    ? (store.db.prepare(`SELECT ${EVENT_COLUMNS} FROM events WHERE session_id = ? AND agent = ? AND cause = ? ORDER BY t, id LIMIT 500`)
+    ? (store.db.prepare(`SELECT ${EVENT_COLUMNS} FROM events INDEXED BY events_by_cause WHERE session_id = ? AND agent = ? AND cause = ? ORDER BY t, id LIMIT 500`)
         .all(sessionId, origin.agent as string, origin.msg_id as number) as Record<string, unknown>[])
     : [];
   const notes: string[] = [];
@@ -349,6 +349,17 @@ export function bandwidth(store: SessionStore, args: { session?: number | string
     const r = db.prepare("SELECT min(t) AS a, max(t) AS b FROM events WHERE session_id = ? AND t BETWEEN ? AND ?").get(sessionId, lo, hi) as { a: number | null; b: number | null };
     return Math.max(1, ((r.b ?? s.startedAt) - (r.a ?? s.startedAt)) / 1000);
   };
+  // Toute la session, sans filtre : les totaux du résumé, déjà calculés.
+  const sum = args.ev === undefined && args.from === undefined && args.to === undefined && s.endedAt !== null ? store.summary(sessionId) : undefined;
+  if (sum && Array.isArray(sum.all_types)) {
+    const seconds = Math.max(1, (sum.session as { duration_s: number }).duration_s);
+    const all = sum.all_types as { n: number; delivered_bytes: number }[];
+    return {
+      session: sessionId, seconds,
+      types: all.slice(0, 100).map((r) => ({ ...r, per_s: Math.round((r.n / seconds) * 10) / 10, delivered_bytes_per_s: Math.round(r.delivered_bytes / seconds) })),
+      note: "totaux de toute la session ; avec ev, from ou to : détail et série seconde par seconde",
+    };
+  }
   const seconds = span(store.db);
   const types = store.db.prepare(`SELECT kind AS dir, coalesce(ev, '(sans nom)') AS ev, count(*) AS n, coalesce(sum(bytes), 0) AS bytes,
       sum(CASE kind WHEN 'out' THEN 1 WHEN 'bcast' THEN recipients ELSE 0 END) AS deliveries,

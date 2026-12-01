@@ -28,7 +28,7 @@ Node 22 ou plus (Node 24 recommandé).
 
 ```bash
 npm install         # dépôt à espaces de travail npm : installe les quatre paquets
-npm test            # 103 tests : format (4), module (44), collecteur (23, dont un de bout en bout et 3 en MCP), page (32, Vitest)
+npm test            # 104 tests : format (4), module (44), collecteur (24, dont un de bout en bout et 3 en MCP), page (32, Vitest)
 npm run build       # compile le format, le module (packages/agent/dist/), le collecteur et la page
 npm start           # compile puis lance le collecteur : http://localhost:4700 (la page, sur les vraies données)
 npm run dev         # la page en développement (Vite) : http://localhost:5173

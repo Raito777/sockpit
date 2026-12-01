@@ -16,8 +16,8 @@
 import { rmSync } from "node:fs";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { Batch, ObsEvent } from "@sockpit/protocol";
-import { ADDED_COLUMNS, COLUMNS, DDL, META, README, SCHEMA_VERSION, VIEWS } from "./schema.js";
-import { deriveSession } from "./derive.js";
+import { ADDED_COLUMNS, COLUMNS, DDL, DROPPED_INDEXES, META, README, SCHEMA_VERSION, VIEWS } from "./schema.js";
+import { Aggregate, deriveSession } from "./derive.js";
 
 export type SessionKind = "freeze" | "manual" | "trigger";
 /** qui a lancé la session : la page ou l'API, le module (déclenchement), une IA (MCP) */
@@ -59,6 +59,8 @@ export class SessionStore {
   private readonly st: Record<string, StatementSync>;
   /** transaction ouverte par l'écriture des lots, validée au plus tard après `commitMs` */
   private open = false;
+  /** totaux des sessions créées depuis le lancement, tenus à jour à chaque lot */
+  private readonly aggregates = new Map<number, Aggregate>();
   private commitTimer: ReturnType<typeof setTimeout> | undefined;
 
   /**
@@ -68,7 +70,8 @@ export class SessionStore {
    */
   constructor(readonly path: string, private readonly commitMs = 1_000) {
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;");
+    // Cache de 64 Mo : les pages des index restent en mémoire pendant un long enregistrement.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -65536;");
     migrate(this.db);
     this.st = {
       create: this.db.prepare("INSERT INTO sessions (name, kind, reason, started_at, until, origin) VALUES (?, ?, ?, ?, ?, ?)"),
@@ -111,7 +114,9 @@ export class SessionStore {
   create(name: string, kind: SessionKind, startedAt: number, until: number | null, reason: string | null = null, origin?: SessionOrigin): SessionInfo {
     this.commit();
     const r = this.st.create.run(name, kind, reason, startedAt, until, origin ?? (kind === "trigger" ? "trigger" : "user"));
-    return this.get(Number(r.lastInsertRowid))!;
+    const id = Number(r.lastInsertRowid);
+    this.aggregates.set(id, new Aggregate());
+    return this.get(id)!;
   }
 
   /** Un lot : gardé tel quel et rangé (événements, compteurs, instantané). */
@@ -172,6 +177,8 @@ export class SessionStore {
       this.st.events.run(...params);
     }
     for (; i < events.length; i++) this.st.event.run(id, ...eventRow(agent, events[i]));
+    const agg = this.aggregates.get(id);
+    if (agg) for (const e of events) agg.add(aggregateRow(agent, e));
     if (batch.snapshot) this.st.snapshot.run(id, agent, batch.snapshot.t, JSON.stringify(batch.snapshot));
     const c = batch.counters;
     if (c) {
@@ -211,9 +218,11 @@ export class SessionStore {
   derive(id: number) {
     const s = this.get(id);
     if (!s) return;
+    const agg = this.aggregates.get(id);
     this.transaction(() => {
-      this.st.setSummary.run(JSON.stringify(deriveSession(this.db, id)), id);
+      this.st.setSummary.run(JSON.stringify(deriveSession(this.db, id, agg)), id);
     });
+    this.aggregates.delete(id);
   }
 
   /** Résumé : celui calculé à la fin, ou calculé maintenant pour une session en cours. */
@@ -224,7 +233,7 @@ export class SessionStore {
       // Session en cours : appartenances et joueurs à jour, sans figer le résumé.
       let sum: Record<string, unknown> = {};
       this.transaction(() => {
-        sum = deriveSession(this.db, id);
+        sum = deriveSession(this.db, id, this.aggregates.get(id));
       });
       return sum;
     }
@@ -239,7 +248,7 @@ export class SessionStore {
    * Conversion des sessions d'une version précédente (lots seulement) : range au plus `maxBatches`
    * lots. Renvoie false quand il n'y a plus rien à convertir.
    */
-  backfillStep(maxBatches = 200): boolean {
+  backfillStep(maxBatches = 40): boolean {
     const p = this.st.pending.get() as { id: number; indexed_upto: number } | undefined;
     if (!p) return false;
     const rows = this.st.pendingBatches.all(p.id, p.indexed_upto, maxBatches) as { rowid: number; at: number; body: string }[];
@@ -275,6 +284,7 @@ export class SessionStore {
 
   delete(id: number): boolean {
     this.commit();
+    this.aggregates.delete(id);
     return this.st.delete.run(id).changes > 0;
   }
 
@@ -335,6 +345,7 @@ export class SessionStore {
 
 /** Crée ou met à jour le schéma d'un fichier, et sa description. */
 function migrate(db: DatabaseSync) {
+  for (const i of DROPPED_INDEXES) db.exec(`DROP INDEX IF EXISTS ${i}`);
   const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
   const hadSessions = (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").get() as { n: number }).n > 0;
   db.exec(DDL);
@@ -363,6 +374,20 @@ const EVENTS_PER_INSERT = 64;
 
 const insertEvents = (rows: number) => `INSERT INTO events (session_id, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded,
   recipients, group_name, wait_ms, packets, unsent, reason, trigger_source, label) VALUES ${Array(rows).fill(`(${Array(21).fill("?").join(", ")})`).join(", ")}`;
+
+/** Ce que les totaux d'une session retiennent d'un événement. */
+function aggregateRow(agent: string, e: ObsEvent) {
+  const r = { t: e.t, agent, kind: e.k as string, ns: null as string | null, sid: null as string | null, ev: null as string | null, bytes: null as number | null,
+    recipients: null as number | null, wait_ms: null as number | null, unsent: null as number | null, reason: null as string | null, trigger_source: null as string | null };
+  if (e.k !== "trigger") r.ns = e.ns;
+  if ("sid" in e) r.sid = e.sid;
+  if ("ev" in e) r.ev = e.ev ?? null;
+  if ("bytes" in e) r.bytes = e.bytes;
+  if (e.k === "bcast") r.recipients = e.n;
+  if (e.k === "wire") r.wait_ms = e.waitMs;
+  if (e.k === "disconnect") { r.unsent = e.unsent ?? null; r.reason = e.reason; }
+  return r;
+}
 
 /** Une ligne de `events` (sans `session_id`). */
 function eventRow(agent: string, e: ObsEvent): Param[] {

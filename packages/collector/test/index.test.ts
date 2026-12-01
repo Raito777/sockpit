@@ -182,7 +182,7 @@ test("export : un fichier autonome avec une seule session, sans les lots bruts",
       assert.ok((x.prepare("SELECT summary FROM sessions").get() as { summary: string }).summary);
       assert.equal((x.prepare("SELECT count(*) AS n FROM deliveries WHERE ev = 'tick'").get() as { n: number }).n, 2);
       const idx = (x.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'events_%'").all() as { name: string }[]).length;
-      assert.equal(idx, 6);
+      assert.equal(idx, 5);
       const meta = x.prepare("SELECT value FROM meta WHERE key = 'exported_session'").get() as { value: string };
       assert.equal(meta.value, String(s.id));
     } finally {

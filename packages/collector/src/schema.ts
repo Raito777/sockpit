@@ -63,10 +63,9 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_by_time ON events(session_id, t);
 CREATE INDEX IF NOT EXISTS events_by_client ON events(session_id, sid, t) WHERE sid IS NOT NULL;
-CREATE INDEX IF NOT EXISTS events_by_type ON events(session_id, ev, t) WHERE ev IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_by_msg ON events(session_id, agent, msg_id) WHERE msg_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS events_by_cause ON events(session_id, agent, cause) WHERE cause IS NOT NULL;
-CREATE INDEX IF NOT EXISTS events_membership ON events(session_id, t) WHERE kind IN ('connect', 'disconnect', 'join', 'leave');
+CREATE INDEX IF NOT EXISTS events_by_kind ON events(session_id, kind, t);
 
 CREATE TABLE IF NOT EXISTS counters (
   session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -163,6 +162,9 @@ CREATE TABLE IF NOT EXISTS sockpit_columns (
   PRIMARY KEY (table_name, column_name)
 );
 `;
+
+/** Index des versions de travail de l'étape 8, remplacés (coûteux à l'écriture). */
+export const DROPPED_INDEXES = ["events_by_type", "events_membership"];
 
 /** Colonnes ajoutées à `sessions` et `batches` en version 2 (ajoutées si absentes). */
 export const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
