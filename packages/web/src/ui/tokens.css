@@ -1,0 +1,166 @@
+/*
+ * Design tokens of the Sockpit UI.
+ *
+ * Two levels:
+ *  - primitives (--ink-*, --blue-*…): raw values, never used by components directly;
+ *  - roles (--color-*, --space-*, --radius-*…): what components use.
+ * A future light theme only redefines the roles.
+ */
+
+:root {
+  /* ----- Primitives ----- */
+  --ink-950: #0e1319;
+  --ink-900: #151c25;
+  --ink-850: #1b2430;
+  --ink-800: #1e2733;
+  --ink-750: #202b38;
+  --ink-700: #26313e;
+  --ink-650: #2e3b4b;
+  --ink-600: #33425a;
+  --ink-550: #3a4a5e;
+  --ink-500: #4a5a6e;
+  --ink-450: #5c6b7d;
+  --ink-420: #6a7c92;
+  --ink-400: #7a8a9e;
+  --ink-350: #8d9bad;
+  --ink-300: #93a1b3;
+  --ink-200: #b7c3d1;
+  --ink-150: #c3cfdb;
+  --ink-50: #e6ebf1;
+
+  --blue-300: #b7d4ff;
+  --blue-400: #8dbbff;
+  --blue-500: #6aa9ff;
+  --blue-700: #4a78b8;
+  --blue-800: #2f5a9e;
+  --blue-950: #1b2b40;
+  --teal-400: #4fd6b8;
+  --violet-400: #b59bff;
+  --lime-400: #b7d86a;
+  --pink-400: #ff7ab0;
+  --orange-300: #ffb087;
+  --orange-400: #ff8a4c;
+  --orange-500: #ff6a1a;
+  --orange-900: #3a2416;
+  --orange-950: #2a1a12;
+  --green-400: #6bd38a;
+  --green-800: #2c5a3c;
+  --green-950: #1b2b22;
+  --red-400: #ff6b6b;
+  --red-900: #3b1719;
+  --white: #ffffff;
+
+  /* ----- Roles: surfaces and lines ----- */
+  --color-bg: var(--ink-950);
+  --color-surface: var(--ink-900);
+  --color-surface-raised: var(--ink-850);
+  --color-surface-sunken: var(--ink-950);
+  --color-border: var(--ink-700);
+  --color-border-subtle: var(--ink-800);
+  --color-border-strong: var(--ink-450);
+  --color-border-emphasis: var(--ink-420);
+  --color-control: var(--ink-550);
+  --color-control-pressed: var(--ink-650);
+  --color-control-pressed-border: var(--ink-500);
+  --color-track: var(--ink-750);
+  --color-overlay: rgba(5, 8, 12, 0.72);
+
+  /* ----- Roles: text ----- */
+  --color-text: var(--ink-50);
+  --color-text-secondary: var(--ink-200);
+  --color-text-muted: var(--ink-300);
+  --color-text-faint: var(--ink-400);
+  --color-text-inverse: var(--ink-950);
+  --color-link: var(--blue-400);
+  --color-link-hover: var(--blue-300);
+  --color-focus: var(--blue-400);
+  --color-selection: var(--blue-800);
+
+  /* ----- Roles: states ----- */
+  --color-selected-bg: var(--blue-950);
+  --color-selected-border: var(--blue-700);
+  --color-live: var(--green-400);
+  --color-success: var(--green-400);
+  --color-success-bg: var(--green-950);
+  --color-success-border: var(--green-800);
+  --color-error: var(--orange-500);
+  --color-error-text: var(--orange-400);
+  --color-error-bg: var(--orange-950);
+  --color-repeat-bg: var(--orange-900);
+  --color-repeat-text: var(--orange-300);
+  --color-danger: var(--red-400);
+  --color-danger-text: var(--red-400);
+  --color-danger-bg: var(--red-900);
+  --color-warning: var(--orange-500);
+  --color-warning-text: var(--orange-300);
+  --color-recording: var(--orange-500);
+
+  /* ----- Roles: message kinds (timeline, console, map) ----- */
+  --kind-in: var(--blue-500);
+  --kind-out: var(--violet-400);
+  --kind-bcast: var(--teal-400);
+  --kind-group: var(--lime-400);
+  --kind-wire: var(--pink-400);
+  --kind-trigger: var(--orange-400);
+  --kind-off: var(--ink-400);
+
+  /* ----- Typography ----- */
+  --font-sans: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Red Hat Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 21px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --leading-tight: 1.2;
+  --leading-normal: 1.4;
+  --leading-relaxed: 1.5;
+
+  /* ----- Spacing (4 px scale) ----- */
+  --space-0: 0;
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-7: 14px;
+  --space-8: 16px;
+  --space-10: 20px;
+  --space-12: 24px;
+  --space-16: 32px;
+
+  /* ----- Shape ----- */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+  --control-height-sm: 28px;
+  --control-height: 32px;
+  --control-height-md: 38px;
+  --control-height-lg: 44px;
+
+  /* ----- Elevation ----- */
+  --shadow-panel: 0 0 0 1px var(--color-border);
+  --shadow-popover: 0 0 0 1px var(--ink-550), 0 18px 40px rgba(0, 0, 0, 0.45);
+
+  /* ----- Motion ----- */
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+  --easing: cubic-bezier(0.2, 0, 0, 1);
+
+  /* ----- Layers ----- */
+  --z-sticky: 10;
+  --z-popover: 50;
+  --z-dialog: 100;
+  --z-toast: 200;
+
+  color-scheme: dark;
+}
