@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * Header: logo slot, name, the Live / Replay switch (the most important state, the most
+ * Header: logo, name, the Live / Replay switch (the most important state, the most
  * visible), then what is on screen (title slot), status and actions.
  */
 import { computed } from "vue";
 import { useSockpitContext } from "../../composables/useSockpit.js";
-import { SpButton, SpSegmented, type SegmentedOption } from "../../ui/index.js";
+import { SpButton, SpLogo, SpSegmented, type SegmentedOption } from "../../ui/index.js";
 
 const { showMode = true } = defineProps<{ /** hide the Live / Replay switch (sign-in, errors) */ showMode?: boolean }>();
 defineSlots<{ default?(): unknown; status?(): unknown; actions?(): unknown }>();
@@ -37,8 +37,7 @@ const options = computed<SegmentedOption<Mode>[]>(() => {
 <template>
   <header class="header">
     <div class="brand">
-      <!-- Logo to come: the slot keeps its place. -->
-      <div class="logo" aria-hidden="true">logo</div>
+      <SpLogo :size="30" />
       <span class="name">Sockpit</span>
       <span v-if="s.source.value === 'fake'" class="fake">Fake data</span>
     </div>
@@ -63,17 +62,6 @@ const options = computed<SegmentedOption<Mode>[]>(() => {
   display: flex;
   align-items: center;
   gap: var(--space-5);
-}
-.logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1.5px dashed var(--color-text-faint);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
 }
 .name {
   font-size: 19px;

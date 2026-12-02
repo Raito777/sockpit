@@ -50,6 +50,9 @@
   --red-900: #3b1719;
   --white: #ffffff;
 
+  /* ----- Roles: brand (the logo only) ----- */
+  --color-brand: var(--orange-500);
+
   /* ----- Roles: surfaces and lines ----- */
   --color-bg: var(--ink-950);
   --color-surface: var(--ink-900);

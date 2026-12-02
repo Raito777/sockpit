@@ -3,7 +3,7 @@
  * The collector has no password, so it only answers on its own machine: say so, with the
  * address used, and the two ways out (open it locally, or set a password behind HTTPS).
  */
-import { SpCopyField } from "../../ui/index.js";
+import { SpCopyField, SpLogo } from "../../ui/index.js";
 
 const seenAs = typeof location === "undefined" ? "" : location.host;
 const port = typeof location === "undefined" ? "4700" : location.port || "4700";
@@ -14,7 +14,7 @@ const ENV = "SOCKPIT_PASSWORD=choose-a-long-passphrase\nSOCKPIT_TRUST_PROXY=1";
   <main class="refused">
     <div class="card">
       <div class="brand">
-        <div class="logo" aria-hidden="true">logo</div>
+        <SpLogo :size="30" />
         <span class="name">Sockpit</span>
         <span class="tag">Access refused</span>
       </div>
@@ -57,17 +57,6 @@ const ENV = "SOCKPIT_PASSWORD=choose-a-long-passphrase\nSOCKPIT_TRUST_PROXY=1";
   display: flex;
   align-items: center;
   gap: var(--space-5);
-}
-.logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border: 1.5px dashed var(--color-text-faint);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
 }
 .name {
   font-size: 19px;

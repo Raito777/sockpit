@@ -14,6 +14,7 @@ export { default as SpCopyField } from "./components/SpCopyField.vue";
 export { default as SpDialog } from "./components/SpDialog.vue";
 export { default as SpIcon } from "./components/SpIcon.vue";
 export type { IconName } from "./components/SpIcon.vue";
+export { default as SpLogo } from "./components/SpLogo.vue";
 export { default as SpMenu } from "./components/SpMenu.vue";
 export { default as SpMenuItem } from "./components/SpMenuItem.vue";
 export { default as SpNotice } from "./components/SpNotice.vue";
