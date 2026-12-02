@@ -28,7 +28,7 @@ const mode = computed<Mode>({
 const options = computed<SegmentedOption<Mode>[]>(() => {
   const noLive = s.screen.value === "disconnected" || s.screen.value === "waiting" || s.screen.value === "unreachable";
   return [
-    { value: "live", label: "Live", dot: noLive ? "var(--color-text-faint)" : "var(--color-live)", tone: "live", disabled: s.screen.value === "unreachable" },
+    { value: "live", label: "Live", dot: noLive ? "var(--color-text-faint)" : "var(--color-live)", tone: noLive ? undefined : "live", disabled: s.screen.value === "unreachable" },
     { value: "replay", label: "Replay", disabled: !s.library.sessions.value.some((x) => x.endedAt !== null) },
   ];
 });

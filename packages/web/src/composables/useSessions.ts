@@ -56,14 +56,16 @@ export function useSessions(options: { onUnauthorized: () => void }) {
 
   async function startRecording(name = "") {
     const s = await api<SessionInfo>("POST", `/api/sessions/record?name=${encodeURIComponent(name)}`);
-    if (s) fresh.value = s.id;
     await refresh();
     return s;
   }
 
   async function stopRecording() {
     const r = recordingSession.value;
-    if (r) await api("POST", `/api/sessions/${r.id}/stop`);
+    if (r) {
+      await api("POST", `/api/sessions/${r.id}/stop`);
+      fresh.value = r.id;
+    }
     await refresh();
   }
 

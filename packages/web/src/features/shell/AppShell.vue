@@ -66,6 +66,10 @@ defineSlots<{
   padding: var(--space-7) var(--space-8);
   overflow: auto;
 }
+.main > :deep(*) {
+  /* panels keep their height: the work area scrolls rather than squeezing them */
+  flex-shrink: 0;
+}
 .aside {
   grid-area: aside;
   min-height: 0;
@@ -77,7 +81,9 @@ defineSlots<{
   .body,
   .body.no-nav {
     grid-template-columns: 240px minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    /* rows as tall as their content: the page scrolls, nothing is squeezed */
+    grid-template-rows: max-content max-content;
+    align-content: start;
     grid-template-areas: "nav main" "nav aside";
     overflow-y: auto;
   }
@@ -85,7 +91,19 @@ defineSlots<{
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "main" "aside";
   }
+  .nav {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    /* the page scrolls: the list stays in view (minus the header) */
+    max-height: calc(100dvh - 72px);
+    overflow-y: auto;
+  }
+  .main {
+    overflow: visible;
+  }
   .aside {
+    overflow: visible;
     border-left: 0;
     border-top: 1px solid var(--color-border);
   }
@@ -99,7 +117,11 @@ defineSlots<{
     flex-direction: column;
     overflow-y: auto;
   }
+  .body > * {
+    flex-shrink: 0;
+  }
   .nav {
+    position: static;
     border-right: 0;
     border-bottom: 1px solid var(--color-border);
     max-height: 40vh;

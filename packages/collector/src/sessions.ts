@@ -155,7 +155,8 @@ export class SessionStore {
       oldestUnkept: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND kept = 0 ORDER BY id LIMIT ?"),
       keep: this.db.prepare("UPDATE sessions SET kept = ? WHERE id = ?"),
       rename: this.db.prepare("UPDATE sessions SET name = ? WHERE id = ?"),
-      slices: this.db.prepare("SELECT min(?3 - 1, (t - ?1) * ?3 / ?2) AS slice, count(*) AS n FROM events WHERE session_id = ?4 GROUP BY slice"),
+      // Times are bound as REAL by node:sqlite: the slice number is cast back to an integer.
+      slices: this.db.prepare("SELECT min(?3 - 1, CAST((t - ?1) * ?3 / ?2 AS INTEGER)) AS slice, count(*) AS n FROM events WHERE session_id = ?4 GROUP BY slice"),
       setProfile: this.db.prepare("UPDATE sessions SET profile = ? WHERE id = ?"),
       unprofiled: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND indexed = 1 AND profile IS NULL"),
       setSummary: this.db.prepare("UPDATE sessions SET summary = ?, derived = 1 WHERE id = ?"),
@@ -516,7 +517,8 @@ export class SessionStore {
     const span = Math.max(1, s.endedAt - s.startedAt);
     const counts = new Array<number>(PROFILE_SLICES).fill(0);
     for (const r of this.st.slices.all(s.startedAt, span, PROFILE_SLICES, id) as { slice: number; n: number }[]) {
-      if (r.slice >= 0) counts[r.slice] += r.n;
+      const i = Math.floor(r.slice);
+      if (i >= 0 && i < PROFILE_SLICES) counts[i] += r.n;
     }
     const max = Math.max(1, ...counts);
     const profile = counts.map((n) => Math.round((n / max) * 100) / 100);
