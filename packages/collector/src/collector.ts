@@ -116,6 +116,8 @@ export interface Collector {
 
 /** Above this size, cut a batch sent to a page that opens (in events). */
 const MAX_HISTORY_EVENTS = 300_000;
+/** at most this many events in the black box sent to a page (its "5 min" view) */
+const MAX_BLACKBOX_EVENTS = 600_000;
 
 export async function createCollector(options: CollectorOptions = {}): Promise<Collector> {
   const blackBoxMs = options.blackBoxMs ?? 5 * 60_000;
@@ -400,6 +402,8 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       await rm(dir, { recursive: true, force: true });
       throw err;
     }
+    // An exported session is kept: the file handed to an AI must stay comparable to the original.
+    if (!s.kept && store.keep(id)) announce();
     const stream = createReadStream(file);
     const cleanup = () => void rm(dir, { recursive: true, force: true });
     stream.on("close", cleanup);
@@ -448,6 +452,21 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     return store.get(id);
   });
 
+  app.patch("/api/sessions/:id", {
+    schema: {
+      params: Id,
+      body: Type.Object({ kept: Type.Optional(Type.Boolean()), name: Type.Optional(Type.String({ maxLength: 120 })) }, { additionalProperties: false }),
+    },
+  }, async (req, reply) => {
+    const id = (req.params as { id: number }).id;
+    const body = req.body as { kept?: boolean; name?: string };
+    if (!store.get(id)) return reply.code(404).send({ error: "unknown session" });
+    if (body.kept !== undefined) store.keep(id, body.kept);
+    if (body.name !== undefined) store.rename(id, body.name.trim());
+    announce();
+    return store.get(id);
+  });
+
   app.delete("/api/sessions/:id", { schema: { params: Id } }, async (req, reply) => {
     const id = (req.params as { id: number }).id;
     active.delete(id);
@@ -458,7 +477,20 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
 
   /* ----- API for the page ----- */
 
-  app.get("/api/state", async () => ({ t: Date.now(), viewers: sockets.size, blackBoxMs, agents: [...agents.values()] }));
+  app.get("/api/state", async () => ({ t: Date.now(), viewers: sockets.size, blackBoxMs, maxSessions, mcp: mcpInfo, agents: [...agents.values()] }));
+
+  // The whole black box (the page's "5 min" view, asked for on demand), newest events first
+  // when it has to be cut.
+  app.get("/api/blackbox", async (_req, reply) => {
+    const out: Batch[] = [];
+    let n = 0;
+    for (let i = blackBox.length - 1; i >= head; i--) {
+      n += blackBox[i].batch.events.length;
+      if (n > MAX_BLACKBOX_EVENTS) break;
+      out.push(blackBox[i].batch);
+    }
+    return reply.type("application/json").send(JSON.stringify({ t: Date.now(), blackBoxMs, batches: out.reverse() }));
+  });
 
   app.post("/api/trigger", {
     schema: { querystring: Type.Object({ reason: Type.Optional(Type.String({ maxLength: MAX_REASON_LENGTH })) }) },
@@ -469,6 +501,9 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   });
 
   /* ----- MCP server (AI) ----- */
+
+  /** told to the page: is /mcp open, and does it need a token */
+  const mcpInfo = { enabled: options.mcp !== false, token: options.mcp !== false && !!options.mcp?.token };
 
   if (options.mcp !== false) {
     const m = options.mcp ?? {};
@@ -532,7 +567,10 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
     const live = socket as unknown as LiveSocket;
     live.skipped = 0;
     sockets.add(live);
-    const hello: LiveMessage = { type: "hello", t: Date.now(), agents: [...agents.values()], history: history(Date.now()), blackBoxMs, sessions: store.list(), storage: store.storage() };
+    const hello: LiveMessage = {
+      type: "hello", t: Date.now(), agents: [...agents.values()], history: history(Date.now()), blackBoxMs, sessions: store.list(), storage: store.storage(),
+      maxSessions, mcp: mcpInfo,
+    };
     live.send(JSON.stringify(hello));
     live.on("close", () => sockets.delete(live));
     live.on("error", () => sockets.delete(live));

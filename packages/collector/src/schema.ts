@@ -9,7 +9,7 @@
 
 import { BcastSchema, DisconnectSchema, FORMAT_VERSION, InSchema, OutSchema, TriggerSchema, WireSchema } from "@sockpit/protocol";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** ISO time (UTC) of a column in milliseconds. */
 const iso = (col: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${col} / 1000.0, 'unixepoch')`;
@@ -192,6 +192,9 @@ export const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "batches", column: "dropped", ddl: "dropped INTEGER" },
   // Version 3: a trigger row may stand for several identical triggers (stored in `recipients`).
   { table: "events", column: "occurrences", ddl: "occurrences INTEGER GENERATED ALWAYS AS (CASE WHEN kind = 'trigger' THEN coalesce(recipients, 1) END) VIRTUAL" },
+  // Version 4: a kept session is never removed by retention; activity curve for the page's list.
+  { table: "sessions", column: "kept", ddl: "kept INTEGER NOT NULL DEFAULT 0" },
+  { table: "sessions", column: "profile", ddl: "profile TEXT" },
 ];
 
 /** Views: recreated on every open (they hold nothing). */
@@ -364,6 +367,8 @@ export const COLUMNS: [table: string, column: string, description: string, unit?
   ["sessions", "events", "number of events"],
   ["sessions", "summary", "summary precomputed at the end of the session (JSON)"],
   ["sessions", "indexed", "1 when the events are stored in `events` (0: old session being converted)"],
+  ["sessions", "kept", "1: kept by hand or exported, never removed by retention (age or number of sessions)"],
+  ["sessions", "profile", "activity over the session: messages per slice (40 slices), scaled 0–1 (JSON array); computed at the end"],
   ["events", "id", "event number in this file"],
   ["events", "session_id", "session (sessions.id)"],
   ["events", "t", "event time", "ms since 1970 (UTC)"],

@@ -112,7 +112,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
     }
   };
 
-  const deny = (reply: FastifyReply, code: number, error: string) => {
+  const deny = (reply: FastifyReply, code: number, error: string, extra: Record<string, unknown> = {}) => {
     // Refusing a WebSocket upgrade: close the connection, otherwise it stays open (and the
     // collector can't stop until the client closes it).
     if (reply.request.headers.upgrade) {
@@ -120,7 +120,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
       reply.header("connection", "close");
       reply.raw.once("finish", () => socket.destroy());
     }
-    return reply.code(code).header("cache-control", "no-store").send({ error });
+    return reply.code(code).header("cache-control", "no-store").send({ error, ...extra });
   };
 
   app.addHook("onRequest", async (req, reply) => {
@@ -131,7 +131,8 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
     if (!expected) {
       const h = hostname(req.headers.host);
       if (!isLocalHost(h) && !allowed.has(h)) {
-        return deny(reply, 403, "page only reachable locally: set a password (SOCKPIT_PASSWORD) to open it from elsewhere");
+        // `localOnly`: the page explains it (address seen, how to open it from elsewhere).
+        return deny(reply, 403, "page only reachable locally: set a password (SOCKPIT_PASSWORD) to open it from elsewhere", { localOnly: true });
       }
       return;
     }
@@ -156,8 +157,9 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
     failuresTotal = failuresTotal.filter((t) => t > now - FAILURE_WINDOW_MS);
     if (mine.length >= maxFailures || failuresTotal.length >= MAX_FAILURES_TOTAL) {
       const oldest = Math.min(mine[0] ?? now, failuresTotal.length >= MAX_FAILURES_TOTAL ? failuresTotal[0] : now);
-      reply.header("retry-after", String(Math.max(1, Math.ceil((oldest + FAILURE_WINDOW_MS - now) / 1000))));
-      return deny(reply, 429, "too many attempts: try again later");
+      const waitMs = Math.max(1_000, oldest + FAILURE_WINDOW_MS - now);
+      reply.header("retry-after", String(Math.ceil(waitMs / 1000)));
+      return deny(reply, 429, "too many attempts: try again later", { retryAfterMs: waitMs });
     }
     const body = req.body as { password?: unknown } | undefined;
     const given = typeof body?.password === "string" ? body.password.slice(0, MAX_PASSWORD_LENGTH) : "";
@@ -166,7 +168,7 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions = 
       failures.set(ip, mine);
       failuresTotal.push(now);
       if (failures.size > 10_000) failures.clear();
-      return deny(reply, 401, "wrong password");
+      return deny(reply, 401, "wrong password", { triesLeft: Math.max(0, maxFailures - mine.length) });
     }
     failures.delete(ip);
     for (const [t, until] of sessions) if (until < now) sessions.delete(t);
