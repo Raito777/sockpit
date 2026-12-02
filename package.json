@@ -18,6 +18,7 @@
     "build": "npm run build --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.json",
+    "lint": "npm run lint --workspaces --if-present",
     "dev": "npm run dev -w @sockpit/web",
     "bench:collector": "tsx bench/collector.ts",
     "bench:server": "tsx bench/server.ts",
