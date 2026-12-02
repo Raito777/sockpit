@@ -10,7 +10,7 @@ Record what your real-time server did, replay it message by message, and let an 
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
 </p>
 
-![Sockpit: timeline, message console, network map and message detail](.github/assets/detail.webp)
+![Sockpit replaying an error: recordings on the left, timeline, message console, network map, and the selected message with its cause and its network write](.github/assets/detail.webp)
 
 A player says they never got the "round started" event. Your logs say it was sent. Now what?
 
@@ -73,7 +73,7 @@ trigger("score mismatch in room 42"); // save the last 30 s and the next 30 s
 
 ## A tour
 
-**Replay a recording.** Here, a session saved automatically when the server crashed on an unhandled rejection. The timeline drives everything; press ▶ and the map replays who was in which room at that moment.
+**Replay a recording.** Here, a session saved automatically when the server crashed on an unhandled rejection: the 25 seconds before it are shaded on the timeline, and J jumps to the error. The timeline drives everything; press ▶ (or Space) and the map replays who was in which room at that moment. Pick a message to see what caused it, who received it, and whether it was written to the network in time.
 
 ![Replaying a session captured on an unhandled rejection](.github/assets/replay.webp)
 
