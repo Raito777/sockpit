@@ -24,7 +24,13 @@ export interface AgentSummary {
 
 export type LiveMessage =
   /** on open: known agents and the last seconds of the black box */
-  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage: StorageInfo }
+  | {
+      type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage: StorageInfo;
+      /** sessions kept before the oldest (not kept) is replaced */
+      maxSessions: number;
+      /** MCP server: open, and whether it needs a token */
+      mcp: { enabled: boolean; token: boolean };
+    }
   /** the session list changed (created, ended, deleted), or every 2 s during a recording (size) */
   | { type: "sessions"; t: number; sessions: SessionInfo[]; storage: StorageInfo }
   /** batches received since the previous message (sent every 100 ms at most) */

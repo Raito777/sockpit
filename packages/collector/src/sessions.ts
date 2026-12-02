@@ -54,7 +54,17 @@ export interface SessionInfo {
   /** first and last of those occurrences (ms, received by the collector); null if none */
   firstTriggerAt: number | null;
   lastTriggerAt: number | null;
+  /** kept: never removed by retention (set by hand, or by exporting it) */
+  kept: boolean;
+  /** activity over the session, PROFILE_SLICES values scaled 0–1; absent while it runs */
+  profile?: number[];
+  /** players and groups seen (from the summary); absent while it runs */
+  players?: number;
+  groups?: number;
 }
+
+/** Number of slices of a session's activity curve. */
+export const PROFILE_SLICES = 40;
 
 /** An error already recorded: its session and its last occurrence. */
 export interface TriggerGroup {
@@ -75,15 +85,21 @@ interface Row {
   id: number; name: string; kind: SessionKind; origin: SessionOrigin; reason: string | null;
   started_at: number; ended_at: number | null; until: number | null; batches: number; events: number; indexed: number;
   occurrences: number | null; first_trigger_at: number | null; last_trigger_at: number | null;
+  kept: number; profile: string | null; players: number | null; groups: number | null;
 }
 
 const toInfo = (r: Row, bytesPerEvent: number): SessionInfo => ({
   id: r.id, name: r.name, kind: r.kind, origin: r.origin, reason: r.reason, startedAt: r.started_at, endedAt: r.ended_at,
   until: r.until, batches: r.batches, events: r.events, indexed: r.indexed === 1, bytes: Math.round(r.events * bytesPerEvent),
   occurrences: r.occurrences ?? 0, firstTriggerAt: r.first_trigger_at, lastTriggerAt: r.last_trigger_at,
+  kept: r.kept === 1,
+  ...(r.profile ? { profile: JSON.parse(r.profile) as number[] } : {}),
+  ...(r.players !== null ? { players: r.players } : {}),
+  ...(r.groups !== null ? { groups: r.groups } : {}),
 });
 
-const SESSION_COLUMNS = `id, name, kind, origin, reason, started_at, ended_at, until, batches, events, indexed,
+const SESSION_COLUMNS = `id, name, kind, origin, reason, started_at, ended_at, until, batches, events, indexed, kept, profile,
+  json_extract(summary, '$.clients') AS players, json_extract(summary, '$.groups') AS groups,
   (SELECT sum(occurrences) FROM trigger_groups g WHERE g.session_id = sessions.id) AS occurrences,
   (SELECT min(first_at) FROM trigger_groups g WHERE g.session_id = sessions.id) AS first_trigger_at,
   (SELECT max(last_at) FROM trigger_groups g WHERE g.session_id = sessions.id) AS last_trigger_at`;
@@ -134,8 +150,14 @@ export class SessionStore {
       delete: this.db.prepare("DELETE FROM sessions WHERE id = ?"),
       totalEvents: this.db.prepare("SELECT coalesce(sum(events), 0) AS n FROM sessions"),
       pages: this.db.prepare("SELECT (SELECT page_count FROM pragma_page_count()) AS pages, (SELECT freelist_count FROM pragma_freelist_count()) AS free, (SELECT page_size FROM pragma_page_size()) AS size"),
-      old: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?"),
-      overflow: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL ORDER BY id DESC LIMIT -1 OFFSET ?"),
+      old: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ? AND kept = 0"),
+      finished: this.db.prepare("SELECT count(*) AS n FROM sessions WHERE ended_at IS NOT NULL"),
+      oldestUnkept: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND kept = 0 ORDER BY id LIMIT ?"),
+      keep: this.db.prepare("UPDATE sessions SET kept = ? WHERE id = ?"),
+      rename: this.db.prepare("UPDATE sessions SET name = ? WHERE id = ?"),
+      slices: this.db.prepare("SELECT min(?3 - 1, (t - ?1) * ?3 / ?2) AS slice, count(*) AS n FROM events WHERE session_id = ?4 GROUP BY slice"),
+      setProfile: this.db.prepare("UPDATE sessions SET profile = ? WHERE id = ?"),
+      unprofiled: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND indexed = 1 AND profile IS NULL"),
       setSummary: this.db.prepare("UPDATE sessions SET summary = ?, derived = 1 WHERE id = ?"),
       getSummary: this.db.prepare("SELECT summary FROM sessions WHERE id = ?"),
       pending: this.db.prepare("SELECT id, indexed_upto FROM sessions WHERE indexed = 0 ORDER BY id LIMIT 1"),
@@ -154,6 +176,8 @@ export class SessionStore {
     for (const r of this.st.open.all() as unknown as Row[]) this.finish(r.id, r.until ?? r.started_at);
     // Sessions finished without a summary (hard stop during the computation).
     for (const r of this.st.underived.all() as { id: number }[]) this.derive(r.id);
+    // Sessions from before the activity curve (schema 3).
+    for (const r of this.st.unprofiled.all() as { id: number }[]) this.profile(r.id);
   }
 
   create(name: string, kind: SessionKind, startedAt: number, until: number | null, reason: string | null = null, origin?: SessionOrigin): SessionInfo {
@@ -290,6 +314,7 @@ export class SessionStore {
       this.st.setSummary.run(JSON.stringify(deriveSession(this.db, id, agg)), id);
     });
     this.aggregates.delete(id);
+    this.profile(id);
   }
 
   /** Summary: the one computed at the end, or computed now for a session in progress. */
@@ -460,13 +485,43 @@ export class SessionStore {
     return this.st.delete.run(id).changes > 0;
   }
 
-  /** Retention: deletes sessions finished before `before`, and beyond `maxSessions`. */
+  /**
+   * Retention: deletes sessions finished before `before`, then, beyond `maxSessions` finished
+   * sessions, the oldest ones. Kept sessions are never deleted (they still count in the total).
+   */
   prune(before: number, maxSessions: number): number {
-    const ids = new Set<number>();
-    for (const r of this.st.old.all(before) as { id: number }[]) ids.add(r.id);
-    for (const r of this.st.overflow.all(maxSessions) as { id: number }[]) ids.add(r.id);
-    for (const id of ids) this.delete(id);
-    return ids.size;
+    let n = 0;
+    for (const r of this.st.old.all(before) as { id: number }[]) if (this.delete(r.id)) n++;
+    const extra = (this.st.finished.get() as { n: number }).n - maxSessions;
+    if (extra > 0) for (const r of this.st.oldestUnkept.all(extra) as { id: number }[]) if (this.delete(r.id)) n++;
+    return n;
+  }
+
+  /** Keeps a session out of retention (or lets it go). */
+  keep(id: number, kept = true): boolean {
+    this.commit();
+    return this.st.keep.run(kept ? 1 : 0, id).changes > 0;
+  }
+
+  /** Renames a session (empty: the page shows its reason or kind). */
+  rename(id: number, name: string): boolean {
+    this.commit();
+    return this.st.rename.run(name, id).changes > 0;
+  }
+
+  /** Activity curve: messages per slice of the session, scaled 0–1, stored with it. */
+  profile(id: number): number[] | undefined {
+    const s = this.get(id);
+    if (!s || s.endedAt === null || !s.indexed) return undefined;
+    const span = Math.max(1, s.endedAt - s.startedAt);
+    const counts = new Array<number>(PROFILE_SLICES).fill(0);
+    for (const r of this.st.slices.all(s.startedAt, span, PROFILE_SLICES, id) as { slice: number; n: number }[]) {
+      if (r.slice >= 0) counts[r.slice] += r.n;
+    }
+    const max = Math.max(1, ...counts);
+    const profile = counts.map((n) => Math.round((n / max) * 100) / 100);
+    this.st.setProfile.run(JSON.stringify(profile), id);
+    return profile;
   }
 
   /** Standalone SQLite file with a single session (for an AI): same tables, indexes and views, description included. */

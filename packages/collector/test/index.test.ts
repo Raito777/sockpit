@@ -110,7 +110,7 @@ test("the file describes itself: description, columns, views, summary", () => {
       (SELECT column_name FROM sockpit_columns WHERE table_name = 'events')`).all();
     assert.deepEqual(missing, []);
     const meta = Object.fromEntries((store.db.prepare("SELECT key, value FROM meta").all() as { key: string; value: string }[]).map((r) => [r.key, r.value]));
-    assert.equal(meta.schema_version, "3");
+    assert.equal(meta.schema_version, "4");
     assert.equal(meta.format_version, "1");
     const last = store.db.prepare("SELECT * FROM last_session").get() as Record<string, unknown>;
     assert.equal(last.id, id);
@@ -173,7 +173,7 @@ test("conversion of a file from the previous version (batches only)", () => {
   const again = new SessionStore(path);
   try {
     assert.equal(again.backfillStep(), false, "nothing to redo on restart");
-    assert.equal((again.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+    assert.equal((again.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 4);
   } finally {
     again.close();
   }

@@ -242,6 +242,76 @@ test("deletion, bounded retention, and persistence after restart", async () => {
   store.close();
 });
 
+test("a kept session is never removed by retention, and still counts in the total", () => {
+  const store = new SessionStore(":memory:");
+  const ids = [0, 1, 2, 3].map((i) => {
+    const s = store.create("", "freeze", i, null);
+    store.finish(s.id, 1_000 + i);
+    return s.id;
+  });
+  assert.equal(store.keep(ids[0]), true);
+  assert.equal(store.get(ids[0])!.kept, true);
+  assert.equal(store.prune(2_000, 10), 3, "too old, but kept");
+  assert.deepEqual(store.list().map((s) => s.id), [ids[0]]);
+  for (let i = 4; i < 7; i++) store.finish(store.create("", "freeze", i, null).id, 1_000 + i);
+  assert.equal(store.prune(0, 2), 2, "beyond 2: the oldest not kept go");
+  assert.deepEqual(store.list().map((s) => s.endedAt), [1_006, 1_000]);
+  assert.equal(store.rename(ids[0], "before the crash"), true);
+  assert.equal(store.get(ids[0])!.name, "before the crash");
+  assert.equal(store.keep(999), false);
+  store.close();
+});
+
+test("activity curve of a finished session, players and groups from its summary", async () => {
+  const { c, post, api } = await start();
+  try {
+    const s = (await api("POST", "/api/sessions/record")).json() as SessionInfo;
+    assert.equal(s.profile, undefined, "nothing while it runs");
+    await post(batch([{ k: "connect", t: Date.now(), ns: "/", sid: "A" }, { k: "join", t: Date.now(), ns: "/", sid: "A", group: "g1" }]));
+    for (let i = 0; i < 4; i++) await post(batch([move(), move(), move()]));
+    await sleep(30);
+    await post(batch([move()]));
+    const done = (await api("POST", `/api/sessions/${s.id}/stop`)).json() as SessionInfo;
+    assert.equal(done.profile!.length, 40);
+    assert.equal(Math.max(...done.profile!), 1, "scaled to the busiest slice");
+    assert.ok(done.profile!.every((v) => v >= 0 && v <= 1));
+    assert.equal(done.players, 1);
+    assert.equal(done.groups, 1);
+  } finally {
+    await c.close();
+  }
+});
+
+test("page API: keep and rename a session; an export keeps it; the black box on demand", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sockpit-"));
+  const { c, post, api } = await start({ dataPath: join(dir, "s.db") });
+  try {
+    for (let i = 0; i < 3; i++) await post(batch([move()]));
+    const box = (await api("GET", "/api/blackbox")).json() as { batches: Batch[]; blackBoxMs: number };
+    assert.equal(box.batches.length, 3);
+    assert.ok(box.blackBoxMs > 0);
+    const s = (await api("POST", "/api/sessions/freeze")).json() as SessionInfo;
+    assert.equal(s.kept, false);
+    const patch = (payload: Record<string, unknown>) => c.app.inject({ method: "PATCH", url: `/api/sessions/${s.id}`, payload });
+    const kept = await patch({ kept: true, name: "  lag  " });
+    assert.equal(kept.statusCode, 200);
+    assert.equal(kept.json().kept, true);
+    assert.equal(kept.json().name, "lag");
+    assert.equal((await patch({ kept: false })).json().kept, false);
+    assert.equal((await patch({ name: "x".repeat(121) })).statusCode, 400, "name too long");
+    assert.equal((await patch({ owner: "me" })).json().name, "lag", "unknown field: dropped by the schema, nothing changes");
+    assert.equal((await c.app.inject({ method: "PATCH", url: "/api/sessions/999", payload: { kept: true } })).statusCode, 404);
+    const exported = await api("GET", `/api/sessions/${s.id}/export`);
+    assert.equal(exported.statusCode, 200);
+    assert.equal(c.sessions.get(s.id)!.kept, true, "exported: kept");
+    const state = (await api("GET", "/api/state")).json() as { maxSessions: number; mcp: { enabled: boolean; token: boolean } };
+    assert.equal(state.maxSessions, 10);
+    assert.deepEqual(state.mcp, { enabled: true, token: false });
+  } finally {
+    await c.close();
+  }
+});
+
 test("summary (JSON and Markdown) and export of a session for an AI", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sockpit-"));
   const { c, post, api } = await start({ dataPath: join(dir, "s.db") });

@@ -54,6 +54,7 @@ test("without a password: local host names only (network, DNS rebinding)", async
     const lan = await c.app.inject({ url: "/api/sessions", headers: { host: "192.168.1.10:4700" } });
     assert.equal(lan.statusCode, 403);
     assert.match(lan.json().error, /SOCKPIT_PASSWORD/);
+    assert.equal(lan.json().localOnly, true, "the page explains the refusal");
     const rebinding = await c.app.inject({ url: "/api/state", headers: { host: "attaquant.example:4700" } });
     assert.equal(rebinding.statusCode, 403);
     const extra = await c.app.inject({ url: "/api/sessions", headers: { host: "sockpit.lan" } });
@@ -135,10 +136,12 @@ test("with a password: attempts limited per address", async () => {
     for (let i = 0; i < 3; i++) {
       const r = await c.app.inject({ method: "POST", url: "/api/login", payload: { password: `wrong${i}` } });
       assert.equal(r.statusCode, 401);
+      assert.equal(r.json().triesLeft, 2 - i, "the page says how many tries are left");
     }
     const blocked = await c.app.inject({ method: "POST", url: "/api/login", payload: { password: "secret" } });
     assert.equal(blocked.statusCode, 429, "even the right password is refused while blocked");
     assert.ok(Number(blocked.headers["retry-after"]) > 0);
+    assert.ok(blocked.json().retryAfterMs > 14 * 60_000, "and how long to wait");
     const other = await c.app.inject({ method: "POST", url: "/api/login", remoteAddress: "10.0.0.2", payload: { password: "secret" } });
     assert.equal(other.statusCode, 200, "another address is not blocked");
   } finally {
