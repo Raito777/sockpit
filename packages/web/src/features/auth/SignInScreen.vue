@@ -30,6 +30,7 @@ const message = computed(() => {
   const e = error.value;
   if (!e) return "";
   if (lockedFor.value) return `Too many wrong passwords from this address. Try again in ${lockedFor.value} minute${lockedFor.value > 1 ? "s" : ""}.`;
+  if (e.triesLeft === 0) return "Wrong password. That was the last try: wait 15 minutes before the next one.";
   if (e.triesLeft !== undefined) return `Wrong password. ${e.triesLeft} ${e.triesLeft === 1 ? "try" : "tries"} left, then a 15-minute pause.`;
   return e.message;
 });

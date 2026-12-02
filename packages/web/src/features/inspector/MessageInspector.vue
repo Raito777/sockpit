@@ -134,7 +134,13 @@ const route = (x: ObsEvent) => `${eventName(x) || KIND_NAMES[x.k]} · ${clock(x.
       <p>Click a row or a moment on the timeline. You will see what caused the message, who received it, and whether it was written to the network.</p>
     </div>
 
-    <AskAi class="ask" :url="mcpUrl" :recording="s.screen.value === 'replay'" />
+    <AskAi
+      class="ask"
+      :url="mcpUrl"
+      :enabled="s.connection.mcp.value?.enabled ?? true"
+      :token="s.connection.mcp.value?.token ?? false"
+      :recording="s.screen.value === 'replay'"
+    />
   </div>
 </template>
 

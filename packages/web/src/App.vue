@@ -23,6 +23,7 @@ import MessageConsole from "./features/console/MessageConsole.vue";
 import MapPanel from "./features/map/MapPanel.vue";
 import MessageInspector from "./features/inspector/MessageInspector.vue";
 import SignInScreen from "./features/auth/SignInScreen.vue";
+import RefusedScreen from "./features/auth/RefusedScreen.vue";
 import StateHeading from "./features/states/StateHeading.vue";
 import ConnectingState from "./features/states/ConnectingState.vue";
 import WaitingState from "./features/states/WaitingState.vue";
@@ -71,7 +72,8 @@ onMounted(async () => {
   // Does the collector answer? (page served by it, or proxied by Vite in development)
   const auth = new URLSearchParams(location.search).has("fake") ? undefined : await s.authState();
   if (!auth) return s.startFake(SMALL);
-  if (auth.authenticated) s.connectLive(liveUrl());
+  if (auth.refused) s.connection.refuse();
+  else if (auth.authenticated) s.connectLive(liveUrl());
   else s.connection.lock();
 });
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisibility));
@@ -82,7 +84,8 @@ function signedIn() {
 </script>
 
 <template>
-  <SignInScreen v-if="screen === 'locked'" :sign-in="s.connection.signIn" :expired="s.connection.expired.value" @done="signedIn" />
+  <RefusedScreen v-if="screen === 'refused'" />
+  <SignInScreen v-else-if="screen === 'locked'" :sign-in="s.connection.signIn" :expired="s.connection.expired.value" @done="signedIn" />
   <AppShell v-else>
     <template #header>
       <RecordingHeading v-if="screen === 'replay'" />
@@ -99,7 +102,7 @@ function signedIn() {
     </template>
 
     <template v-if="screen !== 'unreachable'" #nav>
-      <RecordingList />
+      <RecordingList :max="s.connection.maxSessions.value" />
     </template>
 
     <template v-if="workspace">

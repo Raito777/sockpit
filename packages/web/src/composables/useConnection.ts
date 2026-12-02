@@ -12,13 +12,16 @@ import type { AgentSummary, LiveMessage, SessionInfo, StorageInfo } from "../dat
 /**
  * "fake": fake game; "live": collector; "offline": collector lost (or not reached yet), reconnecting;
  * "idle": tab hidden for a long time, live feed detached (the module goes back to idle);
- * "session": replay of a recorded session; "locked": login required.
+ * "session": replay of a recorded session; "locked": login required;
+ * "refused": the collector only answers on its own machine (no password set).
  */
-export type Source = "fake" | "live" | "offline" | "idle" | "session" | "locked";
+export type Source = "fake" | "live" | "offline" | "idle" | "session" | "locked" | "refused";
 
 export interface AuthState {
   required: boolean;
   authenticated: boolean;
+  /** the collector refuses this address: no password set, local access only */
+  refused?: boolean;
 }
 
 /** Answer to a login attempt: null on success. */
@@ -57,6 +60,10 @@ export function useConnection(hooks: ConnectionHooks) {
   const authRequired = ref(false);
   /** "Sign in" screen after a session expired (rather than a first visit) */
   const expired = ref(false);
+  /** recordings the collector keeps before replacing the oldest (not kept) one */
+  const maxSessions = ref(10);
+  /** the collector's MCP server: open, needs a token */
+  const mcp = ref<{ enabled: boolean; token: boolean } | null>(null);
 
   /** time of the last batch received from each agent: on reconnect, history already seen is ignored */
   const lastBatchT = new Map<string, number>();
@@ -121,6 +128,8 @@ export function useConnection(hooks: ConnectionHooks) {
         const now = Date.now();
         if (msg.agents) agents.value = msg.agents.map((a) => ({ ...a, lastSeen: now - Math.max(0, msg.t - a.lastSeen) }));
         if (msg.blackBoxMs) blackBoxMs.value = msg.blackBoxMs;
+        if (msg.maxSessions) maxSessions.value = msg.maxSessions;
+        if (msg.mcp) mcp.value = msg.mcp;
         for (const b of msg.history) if (b.t > (lastBatchT.get(b.agent.id) ?? -Infinity)) ingest(b, false);
       } else if (msg.type === "sessions") {
         hooks.setSessions(msg.sessions, msg.storage);
@@ -154,7 +163,8 @@ export function useConnection(hooks: ConnectionHooks) {
     // the login screen rather than endless retries.
     const a = await authState();
     if (ws !== socket) return;
-    if (a && !a.authenticated) {
+    if (a?.refused) refuse();
+    else if (a && !a.authenticated) {
       expired.value = true;
       lock();
     } else connectLive(liveUrl, true);
@@ -166,13 +176,24 @@ export function useConnection(hooks: ConnectionHooks) {
   async function authState(): Promise<AuthState | undefined> {
     try {
       const res = await fetch("/api/auth", { signal: AbortSignal.timeout(1_500) });
-      if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return undefined;
+      if (!(res.headers.get("content-type") ?? "").includes("json")) return undefined;
+      if (res.status === 403) {
+        const body = (await res.json().catch(() => ({}))) as { localOnly?: boolean };
+        return body.localOnly ? { required: false, authenticated: false, refused: true } : undefined;
+      }
+      if (!res.ok) return undefined;
       const a = (await res.json()) as AuthState;
       authRequired.value = a.required;
       return a;
     } catch {
       return undefined;
     }
+  }
+
+  /** The collector refuses this address (no password, local access only). */
+  function refuse() {
+    disconnectLive();
+    source.value = "refused";
   }
 
   /** Session lost or expired: disconnect, the page shows the sign-in screen. */
@@ -299,8 +320,8 @@ export function useConnection(hooks: ConnectionHooks) {
     });
 
   return {
-    source, skipped, agents, blackBoxMs, everConnected, offlineSince, lastContact, retryAt, authRequired, expired, scenario,
-    connectLive, disconnectLive, reconnect, authState, login, signIn, logout, lock, setHidden, resume, enterReplay, trigger,
+    source, skipped, agents, blackBoxMs, everConnected, offlineSince, lastContact, retryAt, authRequired, expired, scenario, maxSessions, mcp,
+    connectLive, disconnectLive, reconnect, authState, login, signIn, logout, lock, refuse, setHidden, resume, enterReplay, trigger,
     startFake, stopFake, triggerFake, liveAddress, ingest,
   };
 }
