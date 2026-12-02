@@ -483,15 +483,87 @@ test("trigger: buffer sent then detail for recordMs, then back to idle", async (
   await observer.stop();
 });
 
-test("repeated triggers during a recording: noted without restarting, capped count", async () => {
+/** Distinct reasons with no digit (a digit would make them the same trigger). */
+const letters = (i: number) => [...i.toString(26)].map((c) => String.fromCharCode(97 + parseInt(c, 26))).join("");
+
+test("different triggers during a recording: noted without restarting, capped count", async () => {
   const { observer, batches } = setupAuto(() => undefined);
-  for (let i = 0; i < 150; i++) observer.trigger(`t${i}`);
+  for (let i = 0; i < 150; i++) observer.trigger(`error ${letters(i)}`);
   await new Promise((r) => setImmediate(r)); // end of the send started by the first trigger
   await observer.flush();
   const triggers = batches.flatMap((b) => b.events).filter((e) => e.k === "trigger");
   assert.equal(triggers.length, 100);
-  assert.deepEqual([observer.stats().triggers, observer.stats().triggersSuppressed], [1, 50]);
+  assert.deepEqual([observer.stats().triggers, observer.stats().triggersSuppressed, observer.stats().triggersGrouped], [1, 50, 0]);
   await observer.stop();
+});
+
+test("the same trigger repeated: the first records, the next ones leave grouped with a count", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined);
+  const a = nsp.connect("A");
+  a.receive("move");
+  for (let i = 0; i < 150; i++) observer.trigger(`Error: player ${i} not found`);
+  await new Promise((r) => setImmediate(r));
+  await observer.flush();
+  const triggers = batches.flatMap((b) => b.events).filter((e) => e.k === "trigger");
+  assert.deepEqual(triggers.map((e) => [e.reason, e.count]), [["Error: player 0 not found", undefined], ["Error: player 149 not found", 149]]);
+  assert.deepEqual([observer.stats().triggers, observer.stats().triggersGrouped, observer.stats().triggersSuppressed], [1, 149, 0]);
+  await observer.stop();
+});
+
+test("a repeat after the recording: counted while idle, the buffer is not sent again", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined, { recordMs: 30 });
+  const a = nsp.connect("A");
+  observer.trigger("TypeError: x is undefined");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setTimeout(r, 40)); // end of the recording
+  await observer.flush();
+  assert.equal(observer.stats().mode, "watch");
+  const sent = batches.length;
+  for (let i = 0; i < 5; i++) a.receive("move"); // idle: stays in memory
+  observer.trigger("TypeError: x is undefined");
+  observer.trigger("TypeError: x is undefined");
+  await new Promise((r) => setImmediate(r));
+  await observer.flush();
+  const after = batches.slice(sent);
+  assert.ok(after.every((b) => b.mode === "watch"), "no detail for a repeat");
+  assert.deepEqual(after.flatMap((b) => b.events).map((e) => [e.k, e.k === "trigger" ? e.count : undefined]), [["trigger", 2]], "only the count, not the buffer");
+  assert.equal(observer.stats().recent, 5, "the last seconds are still kept for another error");
+  assert.deepEqual([observer.stats().triggers, observer.stats().triggersGrouped], [1, 2]);
+  await observer.stop();
+});
+
+test("the same trigger after repeatMs: recorded again", async () => {
+  const { nsp, observer, batches } = setupAuto(() => undefined, { recordMs: 10, triggers: { repeatMs: 30 } });
+  const a = nsp.connect("A");
+  observer.trigger("boom 1");
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setTimeout(r, 40));
+  await observer.flush();
+  a.receive("move");
+  observer.trigger("boom 2");
+  await new Promise((r) => setImmediate(r));
+  await observer.flush();
+  const kinds = batches.flatMap((b) => b.events).map((e) => (e.k === "trigger" ? `trigger:${e.reason}` : e.k));
+  assert.deepEqual(kinds, ["connect", "trigger:boom 1", "in", "trigger:boom 2"]);
+  assert.deepEqual([observer.stats().triggers, observer.stats().triggersGrouped], [2, 0]);
+  await observer.stop();
+});
+
+test("repeatMs: false, and triggers from the collector, are never grouped", async () => {
+  const off = setupAuto(() => undefined, { triggers: { repeatMs: false } });
+  for (let i = 0; i < 3; i++) off.observer.trigger("same");
+  await new Promise((r) => setImmediate(r));
+  await off.observer.flush();
+  assert.equal(off.batches.flatMap((b) => b.events).filter((e) => e.k === "trigger" && e.count === undefined).length, 3);
+  await off.observer.stop();
+
+  const on = setupAuto(() => undefined);
+  for (let i = 0; i < 3; i++) on.observer.trigger("button", "collector");
+  await new Promise((r) => setImmediate(r));
+  await on.observer.flush();
+  assert.equal(on.batches.flatMap((b) => b.events).filter((e) => e.k === "trigger" && e.count === undefined).length, 3);
+  assert.equal(on.observer.stats().triggersGrouped, 0);
+  await on.observer.stop();
 });
 
 test("large buffer sent in chunks of 5,000 events", async () => {

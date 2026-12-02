@@ -7,8 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { Check, Errors } from "typebox/value";
-import { BatchSchema } from "@sockpit/protocol";
-import { observe, type Batch } from "../src/index.js";
+import { BatchSchema, triggerFingerprint as protocolFingerprint } from "@sockpit/protocol";
+import { observe, triggerFingerprint, type Batch } from "../src/index.js";
 
 class FakeSocket extends EventEmitter {
   rooms = new Set<string>();
@@ -63,4 +63,16 @@ test("module batches conform to the v1 schema", async () => {
   for (const b of batches) {
     assert.ok(Check(BatchSchema, b), JSON.stringify([...Errors(BatchSchema, b)].slice(0, 3)));
   }
+});
+
+test("the module's trigger fingerprint is the same as the format's", () => {
+  const cases: [string, string][] = [
+    ["error", "TypeError: Cannot read properties of undefined (reading 'x')"],
+    ["anomaly", "disconnection burst: 23 in 5 s (transport close)"],
+    ["anomaly", 'message too large: in "chat", 600123 bytes estimated'],
+    ["rejection", "Error: connect ECONNREFUSED 127.0.0.1:6379"],
+    ["game", "player Xa3_kd9Qz-1 desync at tick 99812"],
+    ["game", "é ü 中文 — no digit here"],
+  ];
+  for (const [source, reason] of cases) assert.equal(triggerFingerprint(source, reason), protocolFingerprint(source, reason));
 });

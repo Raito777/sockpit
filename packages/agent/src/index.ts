@@ -164,6 +164,15 @@ export interface ObserveOptions {
      * at least `min` within `windowMs`, and at least `ratio` of the players. Default: 20 in 5 s and 10%.
      */
     disconnectBurst?: false | { windowMs?: number; min?: number; ratio?: number };
+    /**
+     * Repeated triggers: the same trigger again (same source, same reason up to numbers and ids)
+     * less than `repeatMs` after its previous occurrence is only counted. It does not resend the
+     * last-seconds buffer nor switch to detail: the repeats leave grouped with the next batch
+     * (one `trigger` event with `count`). Keeps an error that repeats under heavy traffic from
+     * flooding the game, the network and the collector. Triggers from the collector (button, AI)
+     * are never grouped. Default: 600,000 ms (10 minutes). false = every trigger counts.
+     */
+    repeatMs?: number | false;
   };
 }
 
@@ -177,8 +186,12 @@ export interface ObserverStats {
   /** events kept in the last-seconds buffer, and their estimated footprint */
   recent: number;
   recentBytes: number;
-  /** triggered recordings, and ignored triggers (too many during one recording) */
+  /**
+   * triggered recordings; repeats of an earlier trigger counted without recording again (`repeatMs`);
+   * different triggers ignored (more than 100 during one recording)
+   */
   triggers: number;
+  triggersGrouped: number;
   triggersSuppressed: number;
   /** estimated module cost over the last window (% of one core), and features cut by the ceiling */
   cpu: number;
@@ -312,6 +325,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     min: options.triggers?.disconnectBurst?.min ?? 20,
     ratio: options.triggers?.disconnectBurst?.ratio ?? 0.1,
   };
+  const repeatMs = options.triggers?.repeatMs === false ? 0 : (options.triggers?.repeatMs ?? 10 * 60_000);
   const agent: AgentInfo = { id: options.id ?? `${hostname()}:${process.pid}`, host: hostname(), pid: process.pid, lib: "socket.io" };
   const clearGroups = options.groupNames === "clear";
   const groupSalt = randomBytes(16);
@@ -328,7 +342,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   // Requested snapshot (collector or outage) and time the last requested snapshot was sent.
   let snapshotWanted = false;
   let lastForcedSnapshot = -Infinity;
-  const stats = { events: 0, dropped: 0, batchesSent: 0, batchesFailed: 0, triggers: 0, triggersSuppressed: 0 };
+  const stats = { events: 0, dropped: 0, batchesSent: 0, batchesFailed: 0, triggers: 0, triggersGrouped: 0, triggersSuppressed: 0 };
   const cleanups: (() => void)[] = [];
   const observed = new Map<string, NamespaceLike>();
 
@@ -453,13 +467,66 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
   /* ----- Triggering a recording ----- */
 
   /**
+   * Triggers seen lately, by fingerprint (insertion order = oldest first): time of the last
+   * occurrence, and repeats not sent yet. At most MAX_TRIGGER_FINGERPRINTS.
+   */
+  const recentTriggers = new Map<string, { last: number; pending: number; source: TriggerSource; reason: string }>();
+  let pendingRepeats = 0;
+
+  /** Repeats counted since the last batch: one `trigger` event with `count` per fingerprint. */
+  const takeRepeats = (now: number) => {
+    for (const [fp, r] of recentTriggers) {
+      if (r.pending > 0) {
+        buffer.push({ k: "trigger", t: r.last, source: r.source, reason: r.reason, count: r.pending });
+        r.pending = 0;
+      } else if (now - r.last >= repeatMs) {
+        recentTriggers.delete(fp);
+      }
+    }
+    pendingRepeats = 0;
+  };
+
+  /** true: same trigger as a recent one, counted (nothing else to do). */
+  const isRepeat = (source: TriggerSource, reason: string, now: number): boolean => {
+    if (repeatMs <= 0 || source === "collector") return false;
+    const fp = triggerFingerprint(source, reason);
+    const seen = recentTriggers.get(fp);
+    if (seen && now - seen.last < repeatMs) {
+      seen.last = now;
+      seen.reason = reason;
+      seen.pending++;
+      pendingRepeats++;
+      stats.triggersGrouped++;
+      return true;
+    }
+    if (seen) {
+      recentTriggers.delete(fp);
+    } else if (recentTriggers.size >= MAX_TRIGGER_FINGERPRINTS) {
+      const [oldest, r] = recentTriggers.entries().next().value!;
+      if (r.pending > 0) buffer.push({ k: "trigger", t: r.last, source: r.source, reason: r.reason, count: r.pending });
+      recentTriggers.delete(oldest);
+    }
+    recentTriggers.set(fp, { last: now, pending: 0, source, reason });
+    return false;
+  };
+
+  /**
    * Sends the last seconds kept in memory, then detail for recordMs.
    * `sync`: the process is about to exit (uncaught exception); synchronous best-effort send.
    */
   const fire = (source: TriggerSource, reason: string, sync = false) => {
     if (stopped) return;
     const now = Date.now();
-    const e: ObsEvent = { k: "trigger", t: now, source, reason: clip(reason, MAX_REASON_LENGTH) };
+    const clipped = clip(reason, MAX_REASON_LENGTH);
+    if (isRepeat(source, clipped, now)) {
+      if (sync) {
+        // The process is exiting: the count leaves now.
+        takeRepeats(now);
+        sendNowSync();
+      }
+      return;
+    }
+    const e: ObsEvent = { k: "trigger", t: now, source, reason: clipped };
     if (now < recordingUntil) {
       // Already recording: the trigger is noted, without restarting (capped count).
       if (triggersInRecording++ < MAX_TRIGGERS_PER_RECORDING) push(e);
@@ -938,6 +1005,7 @@ export function observe(server: { of(name: string): unknown }, options: ObserveO
     const forced = detail && !scheduled && snapshotWanted && now - lastForcedSnapshot >= minSnapshotIntervalMs;
     const needSnapshot = scheduled || forced;
     if (!detail && !countersDue) return; // idle: one batch per counter window
+    if (pendingRepeats > 0 || (countersDue && recentTriggers.size)) takeRepeats(now);
     if (buffer.length === 0 && dropped === 0 && !needSnapshot && !countersDue) return;
 
     // After a trigger, the buffer may hold tens of thousands of events:
@@ -1138,6 +1206,8 @@ const MAX_HOLD_MS = 10 * 60_000;
 const MAX_BATCH_EVENTS = 5_000;
 const MAX_REASON_LENGTH = 200;
 const MAX_TRIGGERS_PER_RECORDING = 100;
+/** Distinct triggers remembered to group their repeats. */
+const MAX_TRIGGER_FINGERPRINTS = 1_000;
 const SYNC_TIMEOUT_MS = 2_000;
 /** Socket.IO disconnect reasons that come neither from the client nor deliberately from the server. */
 const ABNORMAL_DISCONNECT = new Set(["ping timeout", "transport close", "transport error", "parse error"]);
@@ -1163,6 +1233,15 @@ process.stdin.on("end", () => {
  */
 function eventCost(e: ObsEvent): number {
   return e.k === "bcast" ? 220 + (e.groups.length + e.except.length) * 40 : 180;
+}
+
+/**
+ * Fingerprint of a trigger: same source, and same reason once every word that contains a digit
+ * is replaced by `#`. Copy of `triggerFingerprint` from @sockpit/protocol (no runtime
+ * dependency): the tests check both give the same result.
+ */
+export function triggerFingerprint(source: string, reason: string): string {
+  return `${source}|${reason.replace(/[\w-]*\d[\w-]*/g, "#")}`;
 }
 
 function clip(s: string, max: number): string {
