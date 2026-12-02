@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Check, Errors } from "typebox/value";
-import { BatchSchema, CollectorReplySchema, MAX_EV_LENGTH, ObsEventSchema, type Batch } from "../src/index.js";
+import { BatchSchema, CollectorReplySchema, MAX_EV_LENGTH, ObsEventSchema, type Batch, triggerFingerprint } from "../src/index.js";
 
 const batch: Batch = {
   v: 1,
@@ -50,4 +50,19 @@ test("collector reply", () => {
   assert.ok(Check(CollectorReplySchema, { detail: true, snapshot: true, trigger: "button" }));
   assert.ok(Check(CollectorReplySchema, {}));
   assert.equal(Check(CollectorReplySchema, { detail: "yes" }), false);
+});
+
+test("a trigger may stand for several identical triggers (count ≥ 1)", () => {
+  assert.ok(Check(ObsEventSchema, { k: "trigger", t: 1, source: "error", reason: "x", count: 347 }));
+  assert.equal(Check(ObsEventSchema, { k: "trigger", t: 1, source: "error", reason: "x", count: 0 }), false);
+  assert.equal(Check(ObsEventSchema, { k: "trigger", t: 1, source: "error", reason: "x", count: 1.5 }), false);
+});
+
+test("fingerprint: same source and same reason up to numbers and ids", () => {
+  const fp = triggerFingerprint;
+  assert.equal(fp("anomaly", "disconnection burst: 23 in 5 s (transport close)"), fp("anomaly", "disconnection burst: 41 in 5 s (transport close)"));
+  assert.equal(fp("error", "Error: player Xa3_kd9Qz not found in room 12"), fp("error", "Error: player p0-77 not found in room 3"));
+  assert.equal(fp("error", "Error: connect ECONNREFUSED 127.0.0.1:6379"), "error|Error: connect ECONNREFUSED #.#.#.#:#");
+  assert.notEqual(fp("error", "TypeError: x is undefined"), fp("rejection", "TypeError: x is undefined"));
+  assert.notEqual(fp("error", "TypeError: x is undefined"), fp("error", "TypeError: y is undefined"));
 });

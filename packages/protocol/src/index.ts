@@ -92,6 +92,7 @@ export const TriggerSourceSchema = Type.Union([
 export const TriggerSchema = Type.Object({
   k: Type.Literal("trigger"), t: Ms, source: TriggerSourceSchema,
   reason: Type.String({ maxLength: MAX_REASON_LENGTH, description: "for an error: `Name: message`, never the stack" }),
+  count: Type.Optional(Type.Integer({ minimum: 1, description: "identical triggers this event stands for (repeats grouped by the module, same fingerprint); absent = 1" })),
 }, { description: "recording trigger: the events before it are the last seconds kept in memory" });
 
 export const ObsEventSchema = Type.Union([
@@ -160,6 +161,21 @@ export const CollectorReplySchema = Type.Object({
   detail: Type.Optional(Type.Boolean()),
   trigger: Type.Optional(Type.String({ maxLength: MAX_REASON_LENGTH })),
 }, { description: "collector reply to a batch; any reply without `detail: true` puts the module back to idle" });
+
+/* ---------- Grouping repeated triggers ---------- */
+
+/**
+ * Fingerprint of a trigger: two triggers with the same fingerprint are "the same error"
+ * (grouped: the first one is recorded, the next ones are counted). Source, then the reason
+ * with every word that contains a digit replaced by `#` (ids, sizes, counts, addresses…):
+ * `disconnection burst: 23 in 5 s` and `disconnection burst: 41 in 5 s` are the same anomaly.
+ *
+ * The module has its own copy (it imports nothing at runtime from this package): the
+ * tests check that both give the same result.
+ */
+export function triggerFingerprint(source: string, reason: string): string {
+  return `${source}|${reason.replace(/[\w-]*\d[\w-]*/g, "#")}`;
+}
 
 /* ---------- Inferred types ---------- */
 
