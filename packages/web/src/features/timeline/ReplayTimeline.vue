@@ -50,6 +50,12 @@ const SPEEDS = [
 ];
 const speed = computed({ get: () => s.speed.value, set: (v: number) => (s.speed.value = v) });
 
+/** A label near an end is aligned to it rather than centred (it would be cut). */
+function tickStyle(t: number) {
+  const x = ((t - from.value) / Math.max(1, to.value - from.value)) * 100;
+  return { left: `${x}%`, transform: x < 4 ? "none" : x > 96 ? "translateX(-100%)" : "translateX(-50%)" };
+}
+
 function jumpToError() {
   if (firstError.value) s.select(firstError.value);
 }
@@ -79,7 +85,7 @@ function openMoment(m: (typeof moments.value)[number]) {
       @seek="s.seek"
     />
     <div class="ticks" aria-hidden="true">
-      <span v-for="t in ticks" :key="t.t" :style="{ left: `${((t.t - from) / (to - from)) * 100}%` }">{{ t.label }}</span>
+      <span v-for="t in ticks" :key="t.t" :style="tickStyle(t.t)">{{ t.label }}</span>
     </div>
 
     <ul v-if="moments.length" class="moments" aria-label="Notable moments">
@@ -127,7 +133,6 @@ function openMoment(m: (typeof moments.value)[number]) {
 }
 .ticks span {
   position: absolute;
-  transform: translateX(-50%);
   white-space: nowrap;
 }
 .moments {

@@ -427,6 +427,6 @@ defineExpose({ drawMs, particleCount });
 </template>
 
 <style scoped>
-.map { position: relative; width: 100%; height: 100%; min-height: 0; }
+.map { position: absolute; inset: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
 </style>

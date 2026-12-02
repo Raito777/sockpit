@@ -273,6 +273,7 @@ test("activity curve of a finished session, players and groups from its summary"
     await post(batch([move()]));
     const done = (await api("POST", `/api/sessions/${s.id}/stop`)).json() as SessionInfo;
     assert.equal(done.profile!.length, 40);
+    assert.ok(done.profile!.filter((v) => v > 0).length >= 2, "real times (ms since 1970): several slices with traffic");
     assert.equal(Math.max(...done.profile!), 1, "scaled to the busiest slice");
     assert.ok(done.profile!.every((v) => v >= 0 && v <= 1));
     assert.equal(done.players, 1);
