@@ -16,6 +16,7 @@ export const TOKEN_FALLBACKS = {
   "--color-text-muted": "#93a1b3",
   "--color-text-faint": "#7a8a9e",
   "--color-selected-border": "#4a78b8",
+  "--color-link": "#8dbbff",
   "--color-live": "#6bd38a",
   "--color-error": "#ff6a1a",
   "--color-error-text": "#ff8a4c",

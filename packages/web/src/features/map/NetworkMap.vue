@@ -7,10 +7,11 @@
  * which group at that moment, and its particles slow down or speed up with playback.
  * Animated (requestAnimationFrame) when live and during playback; frozen when paused.
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ObsEvent } from "@sockpit/protocol";
-import { groupsOf, type Recording } from "../data/recording.js";
-import { PARTICLE_BUDGET, highlight, layout, particles, traffic, type MapLayout, type ParticleKind } from "../data/map.js";
+import { groupsOf, type Recording } from "../../data/recording.js";
+import { PARTICLE_BUDGET, highlight, layout, particles, traffic, type MapLayout, type ParticleKind } from "../../data/map.js";
+import { token } from "../../ui/theme.js";
 
 const props = withDefaults(defineProps<{
   recording: Recording;
@@ -20,7 +21,9 @@ const props = withDefaults(defineProps<{
   live?: boolean;
   playing?: boolean;
   speed?: number;
-}>(), { live: false, playing: false, speed: 1 });
+  /** accessible description of the map */
+  label?: string;
+}>(), { live: false, playing: false, speed: 1, label: "Network map: the server in the centre, groups as clusters, players as dots, messages as particles" });
 const emit = defineEmits<{ "select-client": [sid: string]; "select-group": [group: string] }>();
 
 const canvas = ref<HTMLCanvasElement>();
@@ -41,14 +44,17 @@ let cursorAt = { t: 0, wall: 0 };
 let hover: { kind: "client"; sid: string } | { kind: "group"; group: string } | null = null;
 let mouse = { x: 0, y: 0 };
 
+// Colours of the design system (src/ui/tokens.css), read once.
 const COLORS: Record<ParticleKind, string> = {
-  in: "#1c7ed6",
-  out: "#ae3ec9",
-  bcast: "#f08c00",
-  join: "#2f9e44",
-  leave: "#868e96",
+  in: token("--kind-in"),
+  out: token("--kind-out"),
+  bcast: token("--kind-bcast"),
+  join: token("--kind-group"),
+  leave: token("--color-text-faint"),
 };
-const PULSE: Record<string, string> = { wire: "#e03131", connect: "#2f9e44", disconnect: "#868e96", trigger: "#e03131" };
+const PULSE: Record<string, string> = { wire: token("--kind-wire"), connect: token("--kind-group"), disconnect: token("--color-text-faint"), trigger: token("--color-error") };
+const FONT = token("--font-sans");
+const MONO = token("--font-mono");
 
 const animating = () => props.live || props.playing;
 
@@ -97,10 +103,9 @@ function draw() {
   const oy = (h - side) / 2;
   const X = (x: number) => ox + x * side;
   const Y = (y: number) => oy + y * side;
-  const style = getComputedStyle(el);
-  const muted = style.getPropertyValue("--muted").trim() || "#888";
-  const text = style.getPropertyValue("--text").trim() || "#222";
-  const accent = style.getPropertyValue("--accent").trim() || "#1c7ed6";
+  const muted = token("--color-text-muted");
+  const text = token("--color-text-secondary");
+  const accent = token("--color-link");
   const dot = Math.max(1.5, Math.min(4, side / 160));
 
   // What hover highlights: groups, clients and links involved.
@@ -131,7 +136,7 @@ function draw() {
   }
   ctx.globalAlpha = 1;
   // Background groups (almost everyone): a ring around the map, with their size.
-  ctx.font = "10px system-ui, sans-serif";
+  ctx.font = `11px ${MONO}`;
   for (const [g, c] of M.backgrounds) {
     const hot = hotGroups.has(g);
     ctx.strokeStyle = hot ? accent : muted;
@@ -145,7 +150,7 @@ function draw() {
   ctx.lineWidth = 1;
   // Member count at the center of each cluster (readable up to about thirty groups).
   if (M.groups.size <= 30 && side > 200) {
-    ctx.font = "10px system-ui, sans-serif";
+    ctx.font = `11px ${MONO}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = muted;
@@ -203,13 +208,21 @@ function draw() {
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  ctx.fillStyle = "#e03131";
+  ctx.fillStyle = PULSE.wire;
   ctx.beginPath();
   for (const sid of slow) { const p = M.clients.get(sid); if (p) { ctx.moveTo(X(p.x) + dot * 1.6, Y(p.y)); ctx.arc(X(p.x), Y(p.y), dot * 1.6, 0, Math.PI * 2); } }
   ctx.fill();
-  // Server.
-  ctx.fillStyle = "#1c7ed6";
-  ctx.beginPath(); ctx.arc(X(0.5), Y(0.5), dot * 3, 0, Math.PI * 2); ctx.fill();
+  // Server: a ring at the centre, named.
+  ctx.fillStyle = token("--color-bg");
+  ctx.strokeStyle = token("--color-text");
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(X(0.5), Y(0.5), dot * 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.lineWidth = 1;
+  ctx.font = `13px ${FONT}`;
+  ctx.fillStyle = muted;
+  ctx.textAlign = "center";
+  ctx.fillText("server", X(0.5), Y(0.5) + dot * 3.2 + 16);
+  ctx.textAlign = "start";
 
   // Particles: a trail per message in flight (one per recipient for a broadcast).
   const P = particles(events, T, M, { grouped: groupedMode.value });
@@ -269,12 +282,12 @@ function draw() {
   // Hover tooltip (text from the game: fillText, never HTML).
   const tip = tooltip(M);
   if (tip.length) {
-    ctx.font = "12px system-ui, sans-serif";
+    ctx.font = `12px ${FONT}`;
     const tw = Math.max(...tip.map((l) => ctx.measureText(l).width)) + 12;
     const th = tip.length * 16 + 6;
     const tx = Math.min(w - tw - 4, mouse.x + 12);
     const ty = Math.min(h - th - 4, mouse.y + 12);
-    ctx.fillStyle = style.getPropertyValue("--panel").trim() || "#fff";
+    ctx.fillStyle = token("--color-surface-raised");
     ctx.strokeStyle = muted;
     ctx.lineWidth = 1;
     ctx.globalAlpha = 0.95;
@@ -403,33 +416,17 @@ onBeforeUnmount(() => {
 });
 defineExpose({ drawMs, particleCount });
 
-const legend = computed(() => [
-  { color: COLORS.in, label: "received (player → server)" },
-  { color: COLORS.out, label: "direct send" },
-  { color: COLORS.bcast, label: "broadcast" },
-  { color: COLORS.join, label: "group join / leave" },
-  { color: "#e03131", label: "delayed write" },
-]);
 </script>
 
 <template>
   <div class="map">
-    <div class="area"><canvas ref="canvas" aria-label="Map: server in the center, groups as clusters, players as dots, messages as particles" @click="onClick" @mousemove="onMove" @mouseleave="onLeave" /></div>
-    <ul class="legend">
-      <li v-for="l in legend" :key="l.label"><i :style="{ background: l.color }" />{{ l.label }}</li>
-      <li><i class="link" />player's other group</li>
-      <li class="perf">{{ particleCount }} particles{{ groupedMode ? " (grouped by group)" : "" }} · draw {{ drawMs }} ms</li>
-    </ul>
+    <!-- Pointer only: the console and the inspector give the same information from the keyboard. -->
+    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/mouse-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
+    <canvas ref="canvas" role="img" :aria-label="label" @click="onClick" @mousemove="onMove" @mouseleave="onLeave" />
   </div>
 </template>
 
 <style scoped>
-.map { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; min-height: 0; }
-.area { position: relative; flex: 1; min-height: 0; }
+.map { position: relative; width: 100%; height: 100%; min-height: 0; }
 canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
-.legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0; padding: 4px 8px; list-style: none; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); }
-.legend li { display: flex; align-items: center; gap: 5px; line-height: 15px; }
-.legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
-.legend i.link { width: 12px; height: 0; border-radius: 0; border-top: 1px dashed var(--muted); }
-.perf { margin-left: auto; font-size: 11px; color: var(--muted); }
 </style>

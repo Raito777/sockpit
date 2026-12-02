@@ -5,8 +5,7 @@ import vueA11y from "eslint-plugin-vuejs-accessibility";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  // src/components: screens from before the design system, replaced by src/features (refonte, step 3).
-  { ignores: ["dist/**", "node_modules/**", "src/components/**"] },
+  { ignores: ["dist/**", "node_modules/**"] },
   ...tseslint.configs.recommended,
   ...pluginVue.configs["flat/recommended"],
   ...vueA11y.configs["flat/recommended"],

@@ -1,16 +1,2 @@
-/*
- * Page styles: the design system's base (fonts, tokens, reset), then aliases still used by the
- * components that predate it. The aliases go away once every screen is built from src/ui.
- */
+/* Page styles: everything comes from the design system (fonts, tokens, reset). */
 @import "./ui/base.css";
-
-:root {
-  --bg: var(--color-bg);
-  --panel: var(--color-surface);
-  --line: var(--color-border);
-  --text: var(--color-text);
-  --muted: var(--color-text-muted);
-  --accent: var(--color-link);
-  --hover: rgba(141, 187, 255, 0.08);
-  --selected: var(--color-selected-bg);
-}
