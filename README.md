@@ -23,7 +23,7 @@ Real-time bugs are hard because they are gone by the time you look. **Sockpit ke
 
 ## Features
 
-- ⏺ **Record and replay.** Freeze the last 5 minutes, record on demand, or let errors trigger a recording automatically. Replay at ×0.25 to ×4: the console, the map and the detail panel all follow the timeline.
+- ⏺ **Record and replay.** Freeze the last 5 minutes, record on demand, or let errors trigger a recording automatically. An error that keeps coming back under load is recorded once and counted (×347), so it never floods your recordings. Replay at ×0.25 to ×4: the console, the map and the detail panel all follow the timeline.
 - 💥 **Crash capture.** Uncaught exceptions and unhandled rejections save the 30 seconds before and after, without changing how your process behaves.
 - 🔗 **Cause → effect.** Each outgoing message is linked to the incoming message whose handler sent it.
 - 📡 **Delivery, not just emission.** Sockpit tracks when a message is actually written to the socket, and flags slow clients and messages that were never sent.
@@ -120,6 +120,7 @@ In Docker, the MCP server stays off until you set a token: `-e SOCKPIT_MCP_TOKEN
 | `SOCKPIT_TRUST_PROXY`                             | `1` behind an HTTPS reverse proxy                                       | —           |
 | `SOCKPIT_HOSTS`                                   | extra host names allowed without a password                             | —           |
 | `SOCKPIT_MAX_SESSIONS` · `SOCKPIT_RETENTION_DAYS` | sessions kept                                                           | `10` · `30` |
+| `SOCKPIT_REGROUP_HOURS`                           | an error already recorded that comes back is only counted; `0` = record every time | `24` |
 | `SOCKPIT_BLACKBOX_MS`                             | how much live traffic is kept in memory                                 | 5 min       |
 
 ## Security

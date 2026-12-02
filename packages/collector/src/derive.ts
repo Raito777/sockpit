@@ -267,8 +267,10 @@ export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregat
     id: number; name: string; kind: string; origin: string; reason: string | null; started_at: number; ended_at: number | null; events: number;
   };
   const { activity, byKind, types, direct, disconnects, wireN, wireMax, wireWorst, unsentN, unsentClients, large, big, last } = agg;
-  const triggers = (db.prepare("SELECT id, t, trigger_source, reason FROM events WHERE session_id = ? AND kind = 'trigger' ORDER BY t").all(sessionId) as
-    { id: number; t: number; trigger_source: string; reason: string }[]).map((r) => ({ event_id: r.id, time: iso(r.t), source: r.trigger_source, reason: r.reason }));
+  const triggers = (db.prepare("SELECT id, t, trigger_source, reason, coalesce(recipients, 1) AS n FROM events WHERE session_id = ? AND kind = 'trigger' ORDER BY t").all(sessionId) as
+    { id: number; t: number; trigger_source: string; reason: string; n: number }[])
+    .map((r) => ({ event_id: r.id, time: iso(r.t), source: r.trigger_source, reason: r.reason, ...(r.n > 1 ? { occurrences: r.n } : {}) }));
+  const triggerCount = triggers.reduce((n, t) => n + (t.occurrences ?? 1), 0);
 
   const { memberships, clients } = deriveMemberships(db, sessionId, s.started_at, activity);
   const labelOf = (agent: string, ns: string, sid: string) => clients.get(key(agent, ns, sid))?.label ?? null;
@@ -319,7 +321,7 @@ export function deriveSession(db: DatabaseSync, sessionId: number, agg: Aggregat
   const watchBatches = agents.reduce((a, r) => a + r.watch_batches, 0);
 
   const notes: string[] = [];
-  if (triggers.length) notes.push(`${triggers.length} trigger(s), the first at ${triggers[0].time}: ${triggers[0].source} — ${triggers[0].reason}`);
+  if (triggers.length) notes.push(`${triggerCount} trigger(s)${triggerCount > triggers.length ? ` (identical repeats grouped into ${triggers.length} row(s))` : ""}, the first at ${triggers[0].time}: ${triggers[0].source} — ${triggers[0].reason}`);
   for (const a of silent) {
     const fatal = triggers.some((t) => (t.source === "error" || t.source === "rejection") && Date.parse(t.time!) <= a.last_t + 1000);
     notes.push(`module ${a.agent} sends nothing after ${iso(a.last_t)}, ${Math.round((s.ended_at! - a.last_t) / 1000)} s before the end of the session${fatal ? ": the game process probably stopped on the error" : ": game process stopped, or network cut"}`);
@@ -409,9 +411,14 @@ export function summaryMarkdown(sum: Record<string, unknown>): string {
   for (const t of (sum.top_direct_recipients ?? []) as { sid: string; label: string | null; messages: number; bytes: number; share_of_delivered_bytes: number; main_type: string | null }[]) {
     lines.push(`| ${t.sid} | ${t.label ?? ""} | ${t.messages} | ${t.bytes} | ${t.share_of_delivered_bytes} % | ${t.main_type ?? ""} |`);
   }
-  const triggers = sum.triggers as { time: string; source: string; reason: string }[];
+  const triggers = sum.triggers as { time: string; source: string; reason: string; occurrences?: number }[];
   if (triggers.length) {
-    lines.push("", "## Triggers", "", ...triggers.map((t) => `- ${t.time} — ${t.source}: ${t.reason}`));
+    lines.push("", "## Triggers", "", ...triggers.map((t) => `- ${t.time} — ${t.source}: ${t.reason}${t.occurrences ? ` (×${t.occurrences})` : ""}`));
+  }
+  const groups = (sum.trigger_groups ?? []) as { source: string; reason: string; occurrences: number; first: string; last: string }[];
+  if (groups.some((g) => g.occurrences > 1)) {
+    lines.push("", "## Repeated errors (recorded once, then counted)", "", "| source | reason | occurrences | first | last |", "| --- | --- | --- | --- | --- |");
+    for (const g of groups) lines.push(`| ${g.source} | ${g.reason.replace(/\|/g, "\\|")} | ${g.occurrences} | ${g.first} | ${g.last} |`);
   }
   lines.push("", "## Anomalies", "", "```json", JSON.stringify(a, null, 2), "```", "");
   return lines.join("\n");

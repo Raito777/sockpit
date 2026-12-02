@@ -1,5 +1,5 @@
 /**
- * Schema of the sessions SQLite file (version 2).
+ * Schema of the sessions SQLite file (version 3: `trigger_groups`, `events.occurrences`).
  *
  * The file must be shareable as is with a person or an AI: it describes itself
  * (`sockpit_readme`, `sockpit_columns`, `meta`), and its events are stored one row per
@@ -9,7 +9,7 @@
 
 import { BcastSchema, DisconnectSchema, FORMAT_VERSION, InSchema, OutSchema, TriggerSchema, WireSchema } from "@sockpit/protocol";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** ISO time (UTC) of a column in milliseconds. */
 const iso = (col: string) => `strftime('%Y-%m-%dT%H:%M:%fZ', ${col} / 1000.0, 'unixepoch')`;
@@ -152,6 +152,19 @@ CREATE TABLE IF NOT EXISTS memberships (
 CREATE INDEX IF NOT EXISTS memberships_by_group ON memberships(session_id, agent, ns, group_name, from_t);
 CREATE INDEX IF NOT EXISTS memberships_by_client ON memberships(session_id, sid, from_t);
 
+CREATE TABLE IF NOT EXISTS trigger_groups (
+  fingerprint TEXT NOT NULL,
+  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  occurrences INTEGER NOT NULL,
+  PRIMARY KEY (fingerprint, session_id)
+);
+CREATE INDEX IF NOT EXISTS trigger_groups_by_last ON trigger_groups(fingerprint, last_at);
+CREATE INDEX IF NOT EXISTS trigger_groups_by_session ON trigger_groups(session_id);
+
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sockpit_readme (text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sockpit_columns (
@@ -177,6 +190,8 @@ export const ADDED_COLUMNS: { table: string; column: string; ddl: string }[] = [
   { table: "sessions", column: "ended", ddl: `ended TEXT GENERATED ALWAYS AS (CASE WHEN ended_at IS NULL THEN NULL ELSE ${iso("ended_at")} END) VIRTUAL` },
   { table: "batches", column: "mode", ddl: "mode TEXT" },
   { table: "batches", column: "dropped", ddl: "dropped INTEGER" },
+  // Version 3: a trigger row may stand for several identical triggers (stored in `recipients`).
+  { table: "events", column: "occurrences", ddl: "occurrences INTEGER GENERATED ALWAYS AS (CASE WHEN kind = 'trigger' THEN coalesce(recipients, 1) END) VIRTUAL" },
 ];
 
 /** Views: recreated on every open (they hold nothing). */
@@ -189,7 +204,9 @@ SELECT id, name, kind, origin, reason, started, ended,
   events,
   json_extract(summary, '$.clients') AS clients,
   json_extract(summary, '$.groups') AS groups,
-  json_extract(summary, '$.headline') AS headline
+  json_extract(summary, '$.headline') AS headline,
+  (SELECT sum(occurrences) FROM trigger_groups g WHERE g.session_id = s.id) AS trigger_occurrences,
+  (SELECT max(last_at) FROM trigger_groups g WHERE g.session_id = s.id) AS last_trigger_at
 FROM sessions s;
 
 DROP VIEW IF EXISTS last_session;
@@ -270,6 +287,13 @@ anonymous; group (room) names are replaced by a fingerprint, unless the game ask
 - \`bcast.sender\` is inferred: a broadcast that excludes a single client is attributed to that client
   (\`socket.to(room)\` excludes the sender). If that broadcast has no \`cause\` (it doesn't reply to
   a message from that client), it is more likely an explicit exclusion (\`except\`) made by the server.
+- **Repeated triggers are grouped, not recorded again**: the same trigger (same source, same reason
+  once every word with a digit is replaced by \`#\`) is only recorded the first time; its later
+  occurrences are counted in \`trigger_groups\` (\`occurrences\`, \`first_at\`, \`last_at\`), attached to the
+  session that recorded it, as long as that session exists and the error came back within 24 hours
+  (collector setting). Inside a session, a \`trigger\` row may stand for several identical triggers
+  grouped by the module (\`events.occurrences\`). So \`count(*)\` of trigger rows is not the number of errors:
+  use \`sum(occurrences)\`, and \`trigger_groups\` for what happened after the session.
 - Sessions may overlap (a trigger during a recording, for example): their
   events are then duplicated, each in its own session. \`summary.overlapping_sessions\` lists them.
 - Anonymized group names: the "room 3" of an error message cannot be traced back.
@@ -301,8 +325,11 @@ WHERE c.id = 123;
 SELECT dir, ev, sum(n) AS messages, sum(bytes) AS bytes, sum(deliveries) AS deliveries FROM counters
 WHERE session_id = (SELECT id FROM last_session) GROUP BY dir, ev ORDER BY bytes DESC;
 
--- Triggers and anomalies
-SELECT time, trigger_source, reason FROM events WHERE session_id = (SELECT id FROM last_session) AND kind = 'trigger';
+-- Triggers and anomalies (occurrences: identical triggers grouped in this row)
+SELECT time, trigger_source, reason, occurrences FROM events WHERE session_id = (SELECT id FROM last_session) AND kind = 'trigger';
+-- How many times each recorded error happened in all, including after its session
+SELECT session_id, source, reason, occurrences, datetime(first_at / 1000, 'unixepoch') AS first, datetime(last_at / 1000, 'unixepoch') AS last
+FROM trigger_groups ORDER BY occurrences DESC;
 SELECT time, sid, wait_ms, packets FROM events WHERE session_id = (SELECT id FROM last_session) AND kind = 'wire' ORDER BY wait_ms DESC;
 \`\`\`
 
@@ -311,7 +338,8 @@ SELECT time, sid, wait_ms, packets FROM events WHERE session_id = (SELECT id FRO
 \`sessions\`, \`events\` (one row per event), \`deliveries\` (view: rebuilt recipients),
 \`memberships\` (who was in which group, when), \`clients\` (one player per row: connection,
 disconnection, name), \`counters\` (messages and bytes per type and per second, idle included),
-\`agent_windows\` (per second: players, groups, module cost, delayed writes), \`snapshots\`
+\`agent_windows\` (per second: players, groups, module cost, delayed writes), \`trigger_groups\`
+(each recorded error and how many times it happened), \`snapshots\`
 (full states: players and groups), \`session_agents\`, \`batches\` (one row per batch received from the module:
 idle or detail, lost events), \`meta\`, \`sockpit_columns\`.
 Views: \`session_overview\`, \`last_session\`, \`last_session_events\`, \`deliveries\`.
@@ -351,7 +379,8 @@ export const COLUMNS: [table: string, column: string, description: string, unit?
   ["events", "sender", `broadcast: ${d(BcastSchema, "from")} — inferred from the exclusion of a single client; without \`cause\`, more likely an explicit exclusion (except)`],
   ["events", "targets", `broadcast, JSON: ${d(BcastSchema, "groups")}`],
   ["events", "excluded", `broadcast, JSON: ${d(BcastSchema, "except")}`],
-  ["events", "recipients", `broadcast: ${d(BcastSchema, "n")}`],
+  ["events", "recipients", `broadcast: ${d(BcastSchema, "n")}; trigger: ${d(TriggerSchema, "count")} (read \`occurrences\` instead)`],
+  ["events", "occurrences", "trigger: number of identical triggers this row stands for (1, or more when the module grouped repeats); NULL for other kinds"],
   ["events", "group_name", "join / leave: group"],
   ["events", "wait_ms", `wire: ${d(WireSchema, "waitMs")}`, "ms"],
   ["events", "packets", `wire: ${d(WireSchema, "packets")}`],
@@ -387,6 +416,14 @@ export const COLUMNS: [table: string, column: string, description: string, unit?
   ["batches", "at", "batch received by the collector", "ms since 1970 (UTC)"],
   ["batches", "seq", "batch number at this agent (a gap = batches lost on the way)"],
   ["batches", "events", "events in the batch"],
+  ["session_overview", "trigger_occurrences", "occurrences of the triggers recorded by this session, later repeats included (trigger_groups)"],
+  ["trigger_groups", "fingerprint", "source and reason with every word containing a digit replaced by #: identical triggers share it"],
+  ["trigger_groups", "session_id", "session that recorded the first occurrence (sessions.id)"],
+  ["trigger_groups", "source", "error, rejection, game, anomaly"],
+  ["trigger_groups", "reason", "reason of the first occurrence"],
+  ["trigger_groups", "first_at", "first occurrence received", "ms since 1970 (UTC)"],
+  ["trigger_groups", "last_at", "last occurrence received", "ms since 1970 (UTC)"],
+  ["trigger_groups", "occurrences", "number of times this trigger happened: recorded once, the others only counted"],
   ["snapshots", "body", "full state (JSON): { t, namespaces: { <space>: { sockets: [{ sid, label?, groups }] } } }"],
 ];
 

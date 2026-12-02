@@ -91,6 +91,126 @@ test("module trigger: 30 s before (black box) and 30 s after, a single session i
   }
 });
 
+const trig = (reason: string, source: "error" | "game" | "anomaly" | "collector" = "error", count?: number): ObsEvent =>
+  ({ k: "trigger", t: Date.now(), source, reason, ...(count ? { count } : {}) });
+
+test("burst: a repeat during the session is counted without extending it, a different trigger extends it", async () => {
+  const { c, post } = await start({ triggerBeforeMs: 5_000, triggerAfterMs: 300 });
+  try {
+    await post(batch([move(), trig("Error: player 12 not found")]));
+    const s0 = c.sessions.list()[0];
+    const until0 = s0.until!;
+    await sleep(100);
+    await post(batch([trig("Error: player 13 not found"), trig("Error: player 14 not found", "error", 40)]));
+    assert.equal(c.sessions.list().length, 1);
+    let s = c.sessions.get(s0.id)!;
+    assert.equal(s.occurrences, 42, "1 + 1 + 40 grouped by the module");
+    await sleep(100);
+    await post(batch([trig("RangeError: bad index")]));
+    assert.equal(c.sessions.list().length, 1, "a different error during the recording: merged");
+    s = c.sessions.get(s0.id)!;
+    assert.equal(s.occurrences, 43);
+    await sleep(600);
+    await post(batch([move()]));
+    s = c.sessions.get(s0.id)!;
+    assert.ok(s.endedAt, "ended");
+    // Ends 300 ms after the RangeError (extension), not after the repeats.
+    assert.ok(s.endedAt! > until0 + 150, "extended by the different trigger");
+    const replay = c.sessions.replay(s0.id).flatMap((b) => b.events).filter((e) => e.k === "trigger");
+    assert.deepEqual(replay.map((e) => (e.k === "trigger" ? e.count ?? null : "?")), [null, null, 40, null], "the module's count survives storage and replay");
+  } finally {
+    await c.close();
+  }
+});
+
+test("the same error after its session: counted on that session, no new recording", async () => {
+  const { c, post, api } = await start({ triggerBeforeMs: 1_000, triggerAfterMs: 100 });
+  try {
+    await post(batch([move(), trig("disconnection burst: 23 in 5 s (transport close)", "anomaly")]));
+    await sleep(250);
+    await post(batch([move()])); // end of the session
+    const [s0] = c.sessions.list();
+    assert.ok(s0.endedAt);
+    for (let i = 0; i < 5; i++) await post(batch([trig(`disconnection burst: ${30 + i} in 5 s (transport close)`, "anomaly")]));
+    await post(batch([trig("whatever", "anomaly", 300)]));
+    assert.equal(c.sessions.list().length, 2, "a different reason still records");
+    const s = c.sessions.get(s0.id)!;
+    assert.equal(s.occurrences, 6);
+    assert.ok(s.lastTriggerAt! > s.endedAt!);
+    const sum = (await api("GET", `/api/sessions/${s0.id}/summary`)).json() as { trigger_groups: { occurrences: number }[]; notes: string[] };
+    assert.equal(sum.trigger_groups[0].occurrences, 6);
+    assert.match(sum.notes[0], /happened 6 times .* recorded once/);
+    const md = (await api("GET", `/api/sessions/${s0.id}/summary?format=md`)).body;
+    assert.match(md, /## Repeated errors/);
+    // Deleting the session re-arms the recording of this error.
+    await api("DELETE", `/api/sessions/${s0.id}`);
+    await sleep(150);
+    await post(batch([trig("disconnection burst: 99 in 5 s (transport close)", "anomaly")]));
+    const reasons = c.sessions.list().map((x) => x.reason);
+    assert.ok(reasons.includes("anomaly: disconnection burst: 99 in 5 s (transport close)"));
+  } finally {
+    await c.close();
+  }
+});
+
+test("grouping: regroupMs 0 records again, the page button is never grouped, the window slides", async () => {
+  const off = await start({ triggerAfterMs: 50, regroupMs: 0 });
+  try {
+    await off.post(batch([trig("boom")]));
+    await sleep(120);
+    await off.post(batch([move()]));
+    await off.post(batch([trig("boom")]));
+    assert.equal(off.c.sessions.list().length, 2);
+  } finally {
+    await off.c.close();
+  }
+  const on = await start({ triggerAfterMs: 50, regroupMs: 200 });
+  try {
+    await on.post(batch([trig("page button", "collector")]));
+    await sleep(120);
+    await on.post(batch([move()]));
+    await on.post(batch([trig("page button", "collector")]));
+    assert.equal(on.c.sessions.list().length, 2, "a deliberate trigger always records");
+    await sleep(120);
+    await on.post(batch([move()]));
+    await on.post(batch([trig("boom")]));
+    await sleep(120);
+    await on.post(batch([move()]));
+    await sleep(120);
+    await on.post(batch([trig("boom")])); // 240 ms after the previous occurrence: beyond regroupMs
+    assert.equal(on.c.sessions.list().length, 4, "beyond regroupMs since the last occurrence: recorded again");
+  } finally {
+    await on.c.close();
+  }
+});
+
+test("trigger groups: exported with the session, described in the file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sockpit-groups-"));
+  const { c, post } = await start({ triggerAfterMs: 50 });
+  try {
+    await post(batch([move(), trig("Error: lost 3 frames")]));
+    await sleep(120);
+    await post(batch([move()]));
+    await post(batch([trig("Error: lost 7 frames", "error", 9)]));
+    const [s] = c.sessions.list();
+    const file = join(dir, "x.db");
+    c.sessions.exportSession(s.id, file);
+    const db = new DatabaseSync(file);
+    try {
+      assert.deepEqual({ ...db.prepare("SELECT reason, occurrences FROM trigger_groups").get() as object }, { reason: "Error: lost 3 frames", occurrences: 10 });
+      assert.equal((db.prepare("SELECT trigger_occurrences FROM session_overview").get() as { trigger_occurrences: number }).trigger_occurrences, 10);
+      assert.equal((db.prepare("SELECT occurrences FROM events WHERE kind = 'trigger'").get() as { occurrences: number }).occurrences, 1);
+      const undocumented = db.prepare(`SELECT name FROM pragma_table_xinfo('trigger_groups') WHERE name NOT IN
+        (SELECT column_name FROM sockpit_columns WHERE table_name = 'trigger_groups')`).all();
+      assert.deepEqual(undocumented, []);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await c.close();
+  }
+});
+
 test("deletion, bounded retention, and persistence after restart", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sockpit-db-"));
   const dataPath = join(dir, "sockpit.db");

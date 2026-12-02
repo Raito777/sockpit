@@ -18,6 +18,8 @@
  *                           in the current folder; /data/sockpit.db in the Docker image)
  *   SOCKPIT_RETENTION_DAYS  session retention (default 30 days)
  *   SOCKPIT_MAX_SESSIONS    number of sessions kept (default 10; beyond it, the oldest go first)
+ *   SOCKPIT_REGROUP_HOURS   an error already recorded that comes back within this delay is only counted,
+ *                           not recorded again (default 24; 0 = record every time)
  *   SOCKPIT_MCP             off: no MCP server (/mcp) for AIs
  *   SOCKPIT_MCP_TOKEN       token required by /mcp (Authorization: Bearer …). Required if HOST is
  *                           not local (otherwise /mcp stays off); without a token, local host names only
@@ -70,6 +72,7 @@ const collector = await createCollector({
   dataPath,
   retentionMs: env.SOCKPIT_RETENTION_DAYS ? Number(env.SOCKPIT_RETENTION_DAYS) * 24 * 3600_000 : undefined,
   maxSessions: env.SOCKPIT_MAX_SESSIONS ? Number(env.SOCKPIT_MAX_SESSIONS) : undefined,
+  regroupMs: env.SOCKPIT_REGROUP_HOURS ? Number(env.SOCKPIT_REGROUP_HOURS) * 3600_000 : undefined,
   token: env.SOCKPIT_TOKEN || undefined,
   blackBoxMs: env.SOCKPIT_BLACKBOX_MS ? Number(env.SOCKPIT_BLACKBOX_MS) : undefined,
   webRoot,

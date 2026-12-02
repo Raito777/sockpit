@@ -51,7 +51,9 @@ const mb = (bytes: number) => Math.round(bytes / 104_857.6) / 10;
 
 export function listSessions(store: SessionStore, limit = 20) {
   const bytes = new Map(store.list().map((x) => [x.id, x.bytes]));
-  const rows = store.db.prepare(`SELECT id, name, kind, origin, reason, started, ended, duration_s, recording, events, clients, headline
+  const rows = store.db.prepare(`SELECT id, name, kind, origin, reason, trigger_occurrences,
+    CASE WHEN last_trigger_at IS NULL THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ', last_trigger_at / 1000.0, 'unixepoch') END AS last_trigger,
+    started, ended, duration_s, recording, events, clients, headline
     FROM session_overview ORDER BY id DESC LIMIT ?`).all(Math.min(Math.max(limit, 1), 200)) as { id: number }[];
   // Estimated size of each session in the file (share of used space, prorated by events).
   return rows.map((r) => ({ ...r, size_mb: mb(bytes.get(r.id) ?? 0) }));
@@ -91,7 +93,7 @@ export interface EventFilter {
   after?: number;
 }
 
-const EVENT_COLUMNS = "id, time, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name, wait_ms, packets, unsent, reason, trigger_source, label";
+const EVENT_COLUMNS = "id, time, t, agent, kind, ns, sid, ev, bytes, msg_id, cause, sender, targets, excluded, recipients, group_name, wait_ms, packets, unsent, reason, trigger_source, occurrences, label";
 
 /** Filtered events, in order, by pages (500 at most). */
 export function queryEvents(store: SessionStore, f: EventFilter) {

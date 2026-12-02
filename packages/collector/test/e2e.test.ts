@@ -66,3 +66,42 @@ test("module → collector → page, then \"record\" button → module", async (
     await c.close();
   }
 });
+
+test("burst of the same error under traffic: one session, the next ones counted, no buffer sent again", async () => {
+  const c = await createCollector({ liveIntervalMs: 20, triggerAfterMs: 150 });
+  await c.app.listen({ port: 0, host: "127.0.0.1" });
+  const port = (c.app.server.address() as { port: number }).port;
+  const adapter = Object.assign(new EventEmitter(), { rooms: new Map(), sids: new Map(), broadcast() {} });
+  const nsp = Object.assign(new EventEmitter(), { name: "/", sockets: new Map<string, FakeSocket>(), adapter });
+  const io = Object.assign(new EventEmitter(), { of: () => nsp });
+  // No page open: the module is idle and keeps its last seconds in memory.
+  const observer = observe(io, { collectorUrl: `http://127.0.0.1:${port}/ingest`, flushIntervalMs: 20, countersIntervalMs: 50, recordMs: 100 });
+  try {
+    const a = new FakeSocket("A");
+    nsp.sockets.set("A", a);
+    nsp.emit("connection", a);
+    for (let i = 0; i < 500; i++) a.receive("move");
+    // The game fails on every message for a while.
+    const stopAt = Date.now() + 600;
+    while (Date.now() < stopAt) {
+      for (let i = 0; i < 20; i++) {
+        a.receive("move");
+        observer.trigger(`TypeError: cannot read 'hp' of player ${i}`);
+      }
+      await sleep(10);
+    }
+    await until(() => c.sessions.list().some((s) => s.endedAt !== null) && observer.stats().mode === "watch", 5_000);
+    await sleep(150); // last counts
+    const sessions = c.sessions.list();
+    assert.equal(sessions.length, 1, "a single recording");
+    const st = observer.stats();
+    assert.equal(st.triggers, 1, "the module recorded once");
+    assert.ok(st.triggersGrouped > 500, `repeats grouped by the module (${st.triggersGrouped})`);
+    assert.equal(sessions[0].occurrences, st.triggers + st.triggersGrouped, "every occurrence counted by the collector");
+    const storedMoves = c.sessions.db.prepare("SELECT count(*) AS n FROM events WHERE kind = 'in'").get() as { n: number };
+    assert.ok(storedMoves.n >= 500, "the 30 s before the first error are in the session");
+  } finally {
+    await observer.stop();
+    await c.close();
+  }
+});

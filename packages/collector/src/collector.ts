@@ -9,7 +9,8 @@
  *   grouped every 100 ms. As long as a page is open, the module sends detail.
  * - `POST /api/trigger`, `GET /api/state`: "record" button and state for the page.
  * - Sessions recorded in SQLite (`/api/sessions…`): freeze the black box, record until
- *   stopped, or automatically around each module trigger (30 s before, 30 s after).
+ *   stopped, or automatically around each module trigger (30 s before, 30 s after). A trigger
+ *   during a "trigger" session extends it; the same error again is only counted (`regroupMs`).
  *   Summary (`/summary`, JSON or Markdown) and export of a session as a standalone SQLite file
  *   (`/export`), which describes itself: hand it as is to an AI.
  * - MCP server (`/mcp`): an AI queries sessions with predefined tools (mcp.ts).
@@ -25,7 +26,7 @@ import fastifyStatic from "@fastify/static";
 import fastifyWebsocket from "@fastify/websocket";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import Type from "typebox";
-import { BatchSchema, MAX_REASON_LENGTH, type Batch, type CollectorReply } from "@sockpit/protocol";
+import { BatchSchema, MAX_REASON_LENGTH, triggerFingerprint, type Batch, type CollectorReply, type ObsEvent } from "@sockpit/protocol";
 import type { AgentSummary, LiveMessage } from "./live.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,6 +63,13 @@ export interface CollectorOptions {
   /** trigger recording: before and after the `trigger`. Default: 30 s and 30 s. */
   triggerBeforeMs?: number;
   triggerAfterMs?: number;
+  /**
+   * Repeated errors: a trigger identical to one already recorded (same source, same reason up to
+   * numbers and ids) is only counted, as long as the session that recorded it exists and the
+   * previous occurrence is less than `regroupMs` old. 0 = every trigger may record. Default: 24 hours.
+   * Triggers from the page, the API or an AI (`collector` source) are never grouped.
+   */
+  regroupMs?: number;
   /** retention of finished sessions. Default: 30 days and 10 sessions (oldest go first). */
   retentionMs?: number;
   maxSessions?: number;
@@ -119,6 +127,7 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   const maxRecordMs = options.maxRecordMs ?? 10 * 60_000;
   const triggerBeforeMs = options.triggerBeforeMs ?? 30_000;
   const triggerAfterMs = options.triggerAfterMs ?? 30_000;
+  const regroupMs = options.regroupMs ?? 24 * 3600_000;
   const retentionMs = options.retentionMs ?? 30 * 24 * 3600_000;
   const maxSessions = options.maxSessions ?? 10;
   const store = new SessionStore(options.dataPath ?? ":memory:");
@@ -277,20 +286,44 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
       if (now > r.until) finish(id, r.until);
       else store.append(id, batch, now);
     }
-    const trig = batch.events.find((e) => e.k === "trigger");
-    if (!trig || trig.k !== "trigger") return;
-    const reason = `${trig.source}: ${trig.reason}`;
-    for (const [, r] of active) {
+    for (const e of batch.events) if (e.k === "trigger") onTrigger(e, now);
+  }
+
+  /** Sessions list changed outside a start or an end (repeat counted): sent to pages within a second. */
+  let listChanged = false;
+
+  /**
+   * A trigger, in order:
+   * 1. same error as one already recorded (`regroupMs`): counted, nothing recorded, the session in
+   *    progress is not extended either (an error repeating in a loop would otherwise keep full detail
+   *    for 10 minutes);
+   * 2. a "trigger" session is in progress: merged into it, extended (within `maxRecordMs`);
+   * 3. otherwise a new session: the last seconds and the next ones.
+   */
+  function onTrigger(e: Extract<ObsEvent, { k: "trigger" }>, now: number) {
+    const n = e.count ?? 1;
+    const fp = e.source === "collector" ? undefined : triggerFingerprint(e.source, e.reason);
+    if (fp && regroupMs > 0) {
+      const g = store.triggerGroup(fp);
+      if (g && now - g.lastAt < regroupMs) {
+        store.countTrigger(fp, g.sessionId, now, n);
+        listChanged = true;
+        return;
+      }
+    }
+    for (const [id, r] of active) {
       if (r.kind !== "trigger") continue;
-      // Already in progress: extend it (within the duration limit), no new session.
       r.until = Math.min(Math.max(r.until, now + triggerAfterMs), r.startedAt + maxRecordMs);
+      if (fp) store.linkTrigger(fp, id, e.source, e.reason, now, n);
+      listChanged = true;
       return;
     }
     const from = now - triggerBeforeMs;
-    const s = store.create("", "trigger", from, now + triggerAfterMs, reason);
+    const s = store.create("", "trigger", from, now + triggerAfterMs, `${e.source}: ${e.reason}`);
     active.set(s.id, { until: now + triggerAfterMs, kind: "trigger", startedAt: now });
     // The current batch is already in the black box: the copy includes it.
     copyBlackBox(s.id, from);
+    if (fp) store.linkTrigger(fp, s.id, e.source, e.reason, now, n);
     announce();
   }
 
@@ -299,8 +332,11 @@ export async function createCollector(options: CollectorOptions = {}): Promise<C
   const sessionTimer = setInterval(() => {
     const now = Date.now();
     for (const [id, r] of active) if (now > r.until) finish(id, r.until);
-    // During a recording: the page sees its size grow.
-    if (active.size && ++ticks % 2 === 0) announce();
+    // During a recording: the page sees its size grow. A repeat counted: its new count.
+    if ((active.size && ++ticks % 2 === 0) || listChanged) {
+      listChanged = false;
+      announce();
+    }
   }, 1_000);
   sessionTimer.unref();
   // Sessions from a previous version (batches only): converted in the background, in chunks,

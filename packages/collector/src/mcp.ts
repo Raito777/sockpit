@@ -71,14 +71,14 @@ export function createSockpitMcpServer(store: SessionStore, options: McpOptions 
 
   server.registerTool("list_sessions", {
     title: "Recorded sessions",
-    description: "Recorded sessions, most recent first: number, kind (freeze, manual, trigger), origin, trigger reason, start and end (UTC), duration, number of events and players, estimated size (size_mb), one-line summary; file size (storage).",
+    description: "Recorded sessions, most recent first: number, kind (freeze, manual, trigger), origin, trigger reason, trigger_occurrences (how many times the recorded error(s) happened in all: an error that comes back is recorded once, then only counted) and last_trigger, start and end (UTC), duration, number of events and players, estimated size (size_mb), one-line summary; file size (storage).",
     inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional().describe("number of sessions (default 20)") }),
     annotations: readOnly,
   }, async ({ limit }) => run(() => ({ sessions: listSessions(store, limit ?? 20), storage: storageSummary(store) })));
 
   server.registerTool("session_summary", {
     title: "Session summary",
-    description: "Precomputed summary of a session: duration, players, groups, events by kind, rates, 10 heaviest types (delivered bytes), 10 top senders, triggers (with their reason), anomalies (delayed writes, packets never sent, lost events, periods without detail, cost ceiling reached), and notes.",
+    description: "Precomputed summary of a session: duration, players, groups, events by kind, rates, 10 heaviest types (delivered bytes), 10 top senders, triggers (with their reason and occurrences; trigger_groups: repeats counted after the session), anomalies (delayed writes, packets never sent, lost events, periods without detail, cost ceiling reached), and notes.",
     inputSchema: z.object({ session: SessionRef }),
     annotations: readOnly,
   }, async ({ session }) => run(() => {

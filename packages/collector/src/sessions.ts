@@ -46,6 +46,21 @@ export interface SessionInfo {
    * sessions according to their number of events (events and indexes make up most of it).
    */
   bytes: number;
+  /**
+   * Occurrences of the triggers this session recorded, later repeats included (0: none): an
+   * error that keeps coming back is recorded once and counted (`trigger_groups`).
+   */
+  occurrences: number;
+  /** first and last of those occurrences (ms, received by the collector); null if none */
+  firstTriggerAt: number | null;
+  lastTriggerAt: number | null;
+}
+
+/** An error already recorded: its session and its last occurrence. */
+export interface TriggerGroup {
+  sessionId: number;
+  lastAt: number;
+  occurrences: number;
 }
 
 /** Size of the sessions file. */
@@ -59,14 +74,19 @@ export interface StorageInfo {
 interface Row {
   id: number; name: string; kind: SessionKind; origin: SessionOrigin; reason: string | null;
   started_at: number; ended_at: number | null; until: number | null; batches: number; events: number; indexed: number;
+  occurrences: number | null; first_trigger_at: number | null; last_trigger_at: number | null;
 }
 
 const toInfo = (r: Row, bytesPerEvent: number): SessionInfo => ({
   id: r.id, name: r.name, kind: r.kind, origin: r.origin, reason: r.reason, startedAt: r.started_at, endedAt: r.ended_at,
   until: r.until, batches: r.batches, events: r.events, indexed: r.indexed === 1, bytes: Math.round(r.events * bytesPerEvent),
+  occurrences: r.occurrences ?? 0, firstTriggerAt: r.first_trigger_at, lastTriggerAt: r.last_trigger_at,
 });
 
-const SESSION_COLUMNS = "id, name, kind, origin, reason, started_at, ended_at, until, batches, events, indexed";
+const SESSION_COLUMNS = `id, name, kind, origin, reason, started_at, ended_at, until, batches, events, indexed,
+  (SELECT sum(occurrences) FROM trigger_groups g WHERE g.session_id = sessions.id) AS occurrences,
+  (SELECT min(first_at) FROM trigger_groups g WHERE g.session_id = sessions.id) AS first_trigger_at,
+  (SELECT max(last_at) FROM trigger_groups g WHERE g.session_id = sessions.id) AS last_trigger_at`;
 
 export class SessionStore {
   readonly db: DatabaseSync;
@@ -124,6 +144,11 @@ export class SessionStore {
       fillBatch: this.db.prepare("UPDATE batches SET mode = ?, dropped = ? WHERE rowid = ?"),
       indexedDone: this.db.prepare("UPDATE sessions SET indexed = 1 WHERE id = ?"),
       underived: this.db.prepare("SELECT id FROM sessions WHERE ended_at IS NOT NULL AND indexed = 1 AND derived = 0"),
+      group: this.db.prepare("SELECT session_id, last_at, occurrences FROM trigger_groups WHERE fingerprint = ? ORDER BY last_at DESC LIMIT 1"),
+      linkGroup: this.db.prepare(`INSERT INTO trigger_groups (fingerprint, session_id, source, reason, first_at, last_at, occurrences) VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
+        ON CONFLICT (fingerprint, session_id) DO UPDATE SET last_at = max(last_at, ?5), occurrences = occurrences + ?6`),
+      countGroup: this.db.prepare("UPDATE trigger_groups SET last_at = max(last_at, ?), occurrences = occurrences + ? WHERE fingerprint = ? AND session_id = ?"),
+      groups: this.db.prepare("SELECT source, reason, occurrences, first_at, last_at FROM trigger_groups WHERE session_id = ? ORDER BY first_at"),
     };
     // Sessions left open when the collector last stopped: closed at their last batch.
     for (const r of this.st.open.all() as unknown as Row[]) this.finish(r.id, r.until ?? r.started_at);
@@ -137,6 +162,28 @@ export class SessionStore {
     const id = Number(r.lastInsertRowid);
     this.aggregates.set(id, new Aggregate());
     return this.get(id)!;
+  }
+
+  /** Most recent session that recorded this trigger (`triggerFingerprint`), if it still exists. */
+  triggerGroup(fingerprint: string): TriggerGroup | undefined {
+    const r = this.st.group.get(fingerprint) as { session_id: number; last_at: number; occurrences: number } | undefined;
+    return r && { sessionId: r.session_id, lastAt: r.last_at, occurrences: r.occurrences };
+  }
+
+  /** A trigger recorded by `sessionId` (started it, or merged into it): `n` occurrences at `at`. */
+  linkTrigger(fingerprint: string, sessionId: number, source: string, reason: string, at: number, n: number) {
+    this.grouped(() => this.st.linkGroup.run(fingerprint, sessionId, source, reason, at, n));
+  }
+
+  /** A repeat of a trigger already recorded: counted only. */
+  countTrigger(fingerprint: string, sessionId: number, at: number, n: number) {
+    this.grouped(() => this.st.countGroup.run(at, n, fingerprint, sessionId));
+  }
+
+  /** Triggers recorded by a session and their occurrences (later repeats included). */
+  triggerGroups(id: number): { source: string; reason: string; occurrences: number; first: string; last: string }[] {
+    return (this.st.groups.all(id) as { source: string; reason: string; occurrences: number; first_at: number; last_at: number }[])
+      .map((g) => ({ source: g.source, reason: g.reason, occurrences: g.occurrences, first: new Date(g.first_at).toISOString(), last: new Date(g.last_at).toISOString() }));
   }
 
   /** One batch: kept as is and stored (events, counters, snapshot). */
@@ -247,6 +294,19 @@ export class SessionStore {
 
   /** Summary: the one computed at the end, or computed now for a session in progress. */
   summary(id: number): Record<string, unknown> | undefined {
+    const sum = this.storedSummary(id);
+    if (!sum || !this.get(id)?.occurrences) return sum;
+    // Repeats keep being counted after the end of the session: added on each read, not frozen.
+    const groups = this.triggerGroups(id);
+    const repeated = groups.filter((g) => g.occurrences > 1);
+    const notes = Array.isArray(sum.notes) ? [...sum.notes as string[]] : [];
+    for (const g of repeated) {
+      notes.unshift(`${g.source} — ${g.reason}: happened ${g.occurrences} times between ${g.first} and ${g.last}, recorded once (repeats only counted)`);
+    }
+    return { ...sum, trigger_groups: groups, notes };
+  }
+
+  private storedSummary(id: number): Record<string, unknown> | undefined {
     const s = this.get(id);
     if (!s) return undefined;
     if (s.endedAt === null) {
@@ -261,7 +321,7 @@ export class SessionStore {
     if (r?.summary) return JSON.parse(r.summary) as Record<string, unknown>;
     if (!s.indexed) return { session: { id }, notes: ["session being converted (file from a previous version): try again in a moment"] };
     this.derive(id);
-    return this.summary(id);
+    return this.storedSummary(id);
   }
 
   /**
@@ -426,7 +486,7 @@ export class SessionStore {
       out.exec("PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = OFF;");
       migrate(out);
       out.prepare("ATTACH DATABASE ? AS src").run(source);
-      const tables = ["sessions", "events", "counters", "agent_windows", "session_agents", "snapshots", "clients", "memberships", "batches"];
+      const tables = ["sessions", "events", "counters", "agent_windows", "session_agents", "snapshots", "clients", "memberships", "batches", "trigger_groups"];
       out.exec("BEGIN");
       for (const t of tables) {
         const cols = (out.prepare(`SELECT name FROM pragma_table_xinfo('${t}') WHERE hidden = 0`).all() as { name: string }[]).map((c) => c.name).join(", ");
@@ -506,7 +566,7 @@ function eventFromRow(r: Param[]): ObsEvent {
       if (r[8] !== null) e.cause = r[8];
       break;
     case "wire": e.ns = r[3]; e.sid = r[4]; e.packets = r[15]; e.waitMs = r[14]; break;
-    default: e.source = r[18]; e.reason = r[17];
+    default: e.source = r[18]; e.reason = r[17]; if (r[12] !== null) e.count = r[12];
   }
   return e as unknown as ObsEvent;
 }
@@ -541,7 +601,9 @@ function eventRow(agent: string, e: ObsEvent): Param[] {
       r[10] = JSON.stringify(e.groups); r[11] = JSON.stringify(e.except); r[12] = e.n;
       break;
     case "wire": r[3] = e.ns; r[4] = e.sid; r[15] = e.packets; r[14] = e.waitMs; break;
-    case "trigger": r[17] = e.reason; r[18] = e.source; break;
+    // A trigger's count (identical triggers grouped by the module) is stored in `recipients`; the
+    // `occurrences` column reads it.
+    case "trigger": r[17] = e.reason; r[18] = e.source; r[12] = e.count ?? null; break;
   }
   return r;
 }
