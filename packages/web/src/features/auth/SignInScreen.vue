@@ -6,7 +6,7 @@
  */
 import { computed, onMounted, ref } from "vue";
 import type { LoginError } from "../../composables/useConnection.js";
-import { SpButton, SpTextField, useNow } from "../../ui/index.js";
+import { SpButton, SpLogo, SpTextField, useNow } from "../../ui/index.js";
 
 const { signIn, expired = false } = defineProps<{
   signIn: (password: string) => Promise<LoginError | null>;
@@ -57,7 +57,7 @@ onMounted(() => field.value?.focus());
   <main class="signin">
     <div class="card">
       <div class="brand">
-        <div class="logo" aria-hidden="true">logo</div>
+        <SpLogo :size="36" />
         <span class="name">Sockpit</span>
       </div>
       <p class="tagline">The flight recorder for your WebSocket and Socket.IO traffic.</p>
@@ -89,17 +89,6 @@ onMounted(() => field.value?.focus());
   display: flex;
   align-items: center;
   gap: var(--space-5);
-}
-.logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: 1.5px dashed var(--color-text-faint);
-  border-radius: var(--radius-md);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
 }
 .name {
   font-size: var(--text-2xl);

@@ -1,10 +1,12 @@
+<p align="center"><img src="brand/sockpit-logo-orange.svg" alt="" width="120"></p>
+
 <h1 align="center">Sockpit</h1>
 
 <p align="center"><b>The flight recorder for your WebSocket and Socket.IO traffic.</b><br>
 Record what your real-time server did, replay it message by message, and let an AI explain what went wrong.</p>
 
 <p align="center">
-  <a href="https://github.com/sockpit/sockpit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/sockpit/sockpit/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/Raito777/sockpit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Raito777/sockpit/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://www.npmjs.com/package/@sockpit/agent"><img alt="npm" src="https://img.shields.io/npm/v/@sockpit/agent"></a>
   <a href="https://hub.docker.com/r/sockpit/sockpit"><img alt="Docker" src="https://img.shields.io/docker/v/sockpit/sockpit?label=docker"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
@@ -111,17 +113,17 @@ In Docker, the MCP server stays off until you set a token: `-e SOCKPIT_MCP_TOKEN
 
 **Collector** (Docker `-e …`):
 
-| Variable                                          | Purpose                                                                 | Default     |
-| ------------------------------------------------- | ----------------------------------------------------------------------- | ----------- |
-| `SOCKPIT_PASSWORD`                                | password for the web UI; without it, the UI only answers on `localhost` | none        |
-| `SOCKPIT_TOKEN`                                   | token required from agents                                              | none        |
-| `SOCKPIT_MCP_TOKEN`                               | token required on `/mcp`; mandatory when not listening locally          | none        |
-| `SOCKPIT_MCP_WRITE`                               | `1` to let AIs start recordings and triggers                            | read-only   |
-| `SOCKPIT_TRUST_PROXY`                             | `1` behind an HTTPS reverse proxy                                       | —           |
-| `SOCKPIT_HOSTS`                                   | extra host names allowed without a password                             | —           |
-| `SOCKPIT_MAX_SESSIONS` · `SOCKPIT_RETENTION_DAYS` | sessions kept                                                           | `10` · `30` |
-| `SOCKPIT_REGROUP_HOURS`                           | an error already recorded that comes back is only counted; `0` = record every time | `24` |
-| `SOCKPIT_BLACKBOX_MS`                             | how much live traffic is kept in memory                                 | 5 min       |
+| Variable                                          | Purpose                                                                            | Default     |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------- |
+| `SOCKPIT_PASSWORD`                                | password for the web UI; without it, the UI only answers on `localhost`            | none        |
+| `SOCKPIT_TOKEN`                                   | token required from agents                                                         | none        |
+| `SOCKPIT_MCP_TOKEN`                               | token required on `/mcp`; mandatory when not listening locally                     | none        |
+| `SOCKPIT_MCP_WRITE`                               | `1` to let AIs start recordings and triggers                                       | read-only   |
+| `SOCKPIT_TRUST_PROXY`                             | `1` behind an HTTPS reverse proxy                                                  | —           |
+| `SOCKPIT_HOSTS`                                   | extra host names allowed without a password                                        | —           |
+| `SOCKPIT_MAX_SESSIONS` · `SOCKPIT_RETENTION_DAYS` | sessions kept                                                                      | `10` · `30` |
+| `SOCKPIT_REGROUP_HOURS`                           | an error already recorded that comes back is only counted; `0` = record every time | `24`        |
+| `SOCKPIT_BLACKBOX_MS`                             | how much live traffic is kept in memory                                            | 5 min       |
 
 ## Security
 
@@ -157,7 +159,7 @@ Built with the help of [Claude](https://claude.ai).
 Contributions are very welcome, whether it's a bug report, an idea, a question, docs or code. Good places to start:
 
 - try Sockpit on your own project and [open an issue](https://github.com/sockpit/sockpit/issues) with what was confusing or missing;
-- an English translation of the UI;
+- an translations of the UI;
 - new sources: `ws`, uWebSockets.js, Bun, Colyseus.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the project, run the tests and the benchmark.
