@@ -55,6 +55,7 @@ const SPEEDS = [0.25, 0.5, 1, 2, 4];
 const hasCollector = computed(() => s.source.value !== "fake");
 
 const series = computed(() => (void s.version.value, s.recording.value.series()));
+const marks = computed(() => (void s.version.value, s.recording.value.triggerMarks()));
 const counters = computed(() => (void s.version.value, s.recording.value.lastCounters));
 const perSecond = computed(() => {
   const c = counters.value;
@@ -116,7 +117,7 @@ function toggleKind(k: (typeof KINDS)[number]) {
       @remove="s.deleteSession"
     />
 
-    <TimelineChart :data="series" :cursor="s.cursor.value" :live="s.live.value" @seek="s.seek" />
+    <TimelineChart :data="series" :marks="marks" :cursor="s.cursor.value" :live="s.live.value" @seek="s.seek" />
 
     <div class="filters">
       <span class="kinds">

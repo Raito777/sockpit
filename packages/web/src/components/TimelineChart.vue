@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * Timeline (uPlot): volume per second. A click places the cursor, which drives the console and the detail.
+ * Triggers are marked in red at their second, with their number when an error repeats.
  */
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import uPlot from "uplot";
@@ -12,6 +13,8 @@ const props = defineProps<{
   /** cursor (ms); null = live */
   cursor: number | null;
   live: boolean;
+  /** seconds with triggers, and how many (repeats grouped by the module included) */
+  marks?: { s: number; n: number }[];
 }>();
 const emit = defineEmits<{ seek: [t: number] }>();
 
@@ -36,6 +39,50 @@ const cursorLine: uPlot.Plugin = {
         ctx.moveTo(x, u.bbox.top);
         ctx.lineTo(x, u.bbox.top + u.bbox.height);
         ctx.stroke();
+        ctx.restore();
+      },
+    ],
+  },
+};
+
+/** Trigger marks: a red line at the second, a flag at the top, "×N" when it repeats. */
+const triggerMarks: uPlot.Plugin = {
+  hooks: {
+    draw: [
+      (u) => {
+        const marks = props.marks;
+        if (!marks?.length || !u.data[0].length) return;
+        const min = u.scales.x.min ?? -Infinity;
+        const max = u.scales.x.max ?? Infinity;
+        const ctx = u.ctx;
+        const px = devicePixelRatio;
+        const top = u.bbox.top;
+        ctx.save();
+        ctx.font = `${11 * px}px system-ui, sans-serif`;
+        ctx.textBaseline = "top";
+        let lastLabel = -Infinity;
+        for (const m of marks) {
+          if (m.s < min || m.s > max) continue;
+          const x = Math.round(u.valToPos(m.s, "x", true));
+          ctx.strokeStyle = "rgba(224, 49, 49, .45)";
+          ctx.lineWidth = px;
+          ctx.beginPath();
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, top + u.bbox.height);
+          ctx.stroke();
+          ctx.fillStyle = "#e03131";
+          ctx.beginPath();
+          ctx.moveTo(x - 4 * px, top);
+          ctx.lineTo(x + 4 * px, top);
+          ctx.lineTo(x, top + 6 * px);
+          ctx.closePath();
+          ctx.fill();
+          // Number of triggers in that second, when labels don't overlap.
+          if (m.n > 1 && x - lastLabel > 40 * px) {
+            ctx.fillText(`×${nf.format(m.n)}`, x + 5 * px, top + 1 * px);
+            lastLabel = x;
+          }
+        }
         ctx.restore();
       },
     ],
@@ -70,7 +117,7 @@ function options(width: number): uPlot.Options {
   return {
     width,
     height: 170,
-    plugins: [cursorLine, { hooks: { setCursor: [(u) => legendAtCursor(u)] } }],
+    plugins: [triggerMarks, cursorLine, { hooks: { setCursor: [(u) => legendAtCursor(u)] } }],
     cursor: { drag: { x: false, y: false } },
     scales: { x: { time: true }, y: { range: (_u, _min, max) => [0, Math.max(1, max * 1.1)] } },
     axes: [
@@ -104,7 +151,7 @@ watch(() => props.data, (d) => {
   plot.setData(d);
   legendAtCursor(plot);
 });
-watch(() => [props.cursor, props.live], () => {
+watch(() => [props.cursor, props.live, props.marks], () => {
   if (!plot) return;
   plot.redraw(false);
   legendAtCursor(plot);

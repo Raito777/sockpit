@@ -21,13 +21,35 @@ function duration(s: SessionInfo): string {
   return sec >= 60 ? `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, "0")} s` : `${sec} s`;
 }
 
-/** Session label: kind, date, name or reason, duration, events, weight. Plain text (the reason comes from the game). */
+/** "3 s", "10 min", "2 h 05" */
+function span(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 60) return `${sec} s`;
+  if (sec < 3600) return `${Math.round(sec / 60)} min`;
+  return `${Math.floor(sec / 3600)} h ${String(Math.round((sec % 3600) / 60)).padStart(2, "0")}`;
+}
+
+/** An error that came back: "×347 in 10 min" (recorded once, the repeats only counted). */
+function repeats(s: SessionInfo): string {
+  if (!s.occurrences || s.occurrences < 2) return "";
+  const time = s.firstTriggerAt && s.lastTriggerAt ? ` in ${span(s.lastTriggerAt - s.firstTriggerAt)}` : "";
+  return ` · ×${nf.format(s.occurrences)}${time}`;
+}
+
+/** Session label: kind, date, name or reason, repeats, duration, events, weight. Plain text (the reason comes from the game). */
 function label(s: SessionInfo): string {
   const what = s.name || s.reason || "";
   const by = s.origin === "mcp" ? " (AI)" : "";
   const size = s.bytes !== undefined ? ` · ≈ ${formatBytes(s.bytes)}` : "";
-  return `${dateFmt.format(s.startedAt)} · ${KIND[s.kind]}${by}${what ? ` · ${what}` : ""} · ${duration(s)} · ${nf.format(s.events)} events${size}`;
+  return `${dateFmt.format(s.startedAt)} · ${KIND[s.kind]}${by}${what ? ` · ${what}` : ""}${repeats(s)} · ${duration(s)} · ${nf.format(s.events)} events${size}`;
 }
+
+/** Repeats of the open session, with the time of the last one. */
+const repeatTitle = computed(() => {
+  const s = props.current;
+  if (!s?.occurrences || s.occurrences < 2 || !s.lastTriggerAt) return "";
+  return `This error happened ${nf.format(s.occurrences)} times (last: ${dateFmt.format(s.lastTriggerAt)}). It was recorded once; the repeats are only counted, so they don't fill up the recordings. Delete this session to record it again.`;
+});
 
 // Sessions file: its size, and the free space (the file doesn't shrink when a session is deleted).
 const fileLabel = computed(() => {
@@ -86,6 +108,7 @@ function onRemove() {
     </select>
     <a v-if="current" class="button" :href="exportUrl" download title="SQLite file of this session, with its description and summary: hand it as is to an AI">Export for AI</a>
     <button v-if="current" title="Session summary in Markdown, to paste into a conversation" @click="copySummary">{{ copied || "Copy summary" }}</button>
+    <span v-if="repeatTitle" class="repeats" :title="repeatTitle">×{{ nf.format(current!.occurrences!) }}</span>
     <span v-if="current && current.bytes !== undefined" class="size" title="Space taken by this session in the file (estimate)">≈ {{ formatBytes(current.bytes) }}</span>
     <button v-if="current" class="danger" @click="onRemove">Delete</button>
     <span v-if="fileLabel" class="size" :title="fileTitle">{{ fileLabel }}</span>
@@ -99,4 +122,5 @@ button, .button { padding: 4px 10px; color: inherit; text-decoration: none; bord
 .rec { color: #e03131; border-color: #e03131; }
 .danger { color: #e03131; }
 .size { color: var(--muted); font-size: 12px; }
+.repeats { color: #e03131; font-size: 12px; font-weight: 600; cursor: help; }
 </style>

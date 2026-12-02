@@ -84,6 +84,19 @@ describe("recorded sessions", () => {
     expect(w.emitted("open")![0]).toEqual([4]);
   });
 
+  test("an error that came back: recorded once, its repeats shown as ×N", () => {
+    const burst = session({ occurrences: 347, firstTriggerAt: 30_000, lastTriggerAt: 630_000 });
+    const w = mount(SessionBar, { props: { sessions: [burst, session({ id: 8 })], current: burst, recording: null } });
+    const options = w.findAll("option").map((o) => o.text());
+    expect(options[1]).toContain("error: TypeError: x · ×347 in 10 min ·");
+    expect(options[2]).not.toContain("×");
+    const badge = w.find(".repeats");
+    expect(badge.text()).toBe("×347");
+    expect(badge.attributes("title")).toMatch(/happened 347 times .* recorded once/);
+    const single = mount(SessionBar, { props: { sessions: [], current: session({ occurrences: 1 }), recording: null } });
+    expect(single.find(".repeats").exists()).toBe(false);
+  });
+
   test("export for an AI and copy of the open session's summary", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { clipboard: { writeText } });

@@ -47,6 +47,8 @@ const fields = computed(() => {
       break;
     case "trigger":
       rows.push(["source", e.source], ["reason", e.reason]);
+      // Repeats grouped by the module: this event stands for several identical triggers.
+      if (e.count && e.count > 1) rows.push(["occurrences", `${e.count} (identical repeats, grouped)`]);
       break;
   }
   return rows;

@@ -220,6 +220,13 @@ export class Recording {
     return [x, inn, out, bcast, deliveries];
   }
 
+  /** Seconds with triggers, and how many (repeats grouped by the module included): marks on the timeline. */
+  triggerMarks(): { s: number; n: number }[] {
+    const marks: { s: number; n: number }[] = [];
+    for (const [s, b] of this.buckets) if (b.trigger) marks.push({ s, n: b.trigger });
+    return marks.sort((a, b) => a.s - b.s);
+  }
+
   groups(): Map<string, string[]> {
     const groups = new Map<string, string[]>();
     for (const c of this.clients.values()) {
@@ -253,7 +260,7 @@ export class Recording {
         b.wire++;
         break;
       case "trigger":
-        b.trigger++;
+        b.trigger += e.count ?? 1;
         break;
       case "connect":
         this.clients.set(e.sid, { sid: e.sid, label: e.label, groups: new Set() });

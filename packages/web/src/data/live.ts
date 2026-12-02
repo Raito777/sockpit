@@ -34,6 +34,13 @@ export interface SessionInfo {
   indexed?: boolean;
   /** space taken in the file (bytes), estimated in proportion to events */
   bytes?: number;
+  /**
+   * occurrences of the triggers this session recorded, later repeats included: an error that keeps
+   * coming back is recorded once, then counted; first and last occurrence (ms)
+   */
+  occurrences?: number;
+  firstTriggerAt?: number | null;
+  lastTriggerAt?: number | null;
 }
 
 /** Size of the sessions file (packages/collector/src/sessions.ts). */

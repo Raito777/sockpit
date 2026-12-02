@@ -24,6 +24,16 @@ describe("recording", () => {
     expect(deliveries).toEqual([9, 0, 1]);
   });
 
+  test("trigger marks: per second, grouped repeats counted", () => {
+    const r = new Recording();
+    r.ingest(batch(0, [
+      { k: "trigger", t: 2_100, source: "error", reason: "TypeError: x" },
+      { k: "trigger", t: 2_900, source: "error", reason: "TypeError: x", count: 41 },
+      { k: "trigger", t: 5_000, source: "anomaly", reason: "disconnection burst: 30 in 5 s" },
+    ]));
+    expect(r.triggerMarks()).toEqual([{ s: 2, n: 42 }, { s: 5, n: 1 }]);
+  });
+
   test("cause and effects", () => {
     const r = new Recording();
     const inbound: ObsEvent = { k: "in", t: 1, ns: "/", sid: "A", ev: "switch", bytes: 1, id: 7 };

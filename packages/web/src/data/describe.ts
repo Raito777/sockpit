@@ -58,7 +58,7 @@ export function route(e: ObsEvent): string {
     case "wire":
       return `${short(e.sid)}: ${e.packets} packets written after ${e.waitMs} ms`;
     case "trigger":
-      return `${e.source}: ${e.reason}`;
+      return `${e.source}: ${e.reason}${e.count && e.count > 1 ? ` (×${e.count})` : ""}`;
   }
 }
 
