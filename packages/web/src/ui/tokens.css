@@ -63,6 +63,7 @@
   --color-control-pressed: var(--ink-650);
   --color-control-pressed-border: var(--ink-500);
   --color-track: var(--ink-750);
+  --color-rail: var(--ink-600);
   --color-overlay: rgba(5, 8, 12, 0.72);
 
   /* ----- Roles: text ----- */

@@ -41,6 +41,13 @@ export interface SessionInfo {
   occurrences?: number;
   firstTriggerAt?: number | null;
   lastTriggerAt?: number | null;
+  /** kept: never replaced by newer recordings (set by hand, or by exporting it) */
+  kept?: boolean;
+  /** activity over the recording: messages per slice, scaled 0–1 (list's small curve) */
+  profile?: number[];
+  /** players and groups seen during the recording */
+  players?: number;
+  groups?: number;
 }
 
 /** Size of the sessions file (packages/collector/src/sessions.ts). */

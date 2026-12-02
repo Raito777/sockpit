@@ -72,6 +72,17 @@ export function useSessions(options: { onUnauthorized: () => void }) {
     await refresh();
   }
 
+  /** Keeps a session (never replaced by newer ones), or lets it go. */
+  async function keep(id: number, kept = true) {
+    await api("PATCH", `/api/sessions/${id}`, { kept });
+    await refresh();
+  }
+
+  async function rename(id: number, name: string) {
+    await api("PATCH", `/api/sessions/${id}`, { name: name.trim() });
+    await refresh();
+  }
+
   /** Loads a session's batches (to replay it). */
   async function load(id: number) {
     const data = await api<{ session: SessionInfo; batches: Batch[] }>("GET", `/api/sessions/${id}`);
@@ -89,7 +100,7 @@ export function useSessions(options: { onUnauthorized: () => void }) {
     return res.text();
   }
 
-  return { sessions, current, storage, recordingSession, fresh, api, setList, refresh, freeze, startRecording, stopRecording, remove, load, exportUrl, summary };
+  return { sessions, current, storage, recordingSession, fresh, api, setList, refresh, freeze, startRecording, stopRecording, remove, keep, rename, load, exportUrl, summary };
 }
 
 export type Sessions = ReturnType<typeof useSessions>;

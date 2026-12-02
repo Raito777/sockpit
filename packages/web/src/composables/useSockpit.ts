@@ -10,7 +10,7 @@
  * components get it with `useSockpitContext()` instead of props passed through every level.
  */
 
-import { computed, inject, provide, type InjectionKey } from "vue";
+import { computed, inject, provide, ref, type InjectionKey } from "vue";
 import type { Batch } from "@sockpit/protocol";
 import { useConnection } from "./useConnection.js";
 import { useFilters } from "./useFilters.js";
@@ -84,6 +84,25 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
     playback.follow();
   }
 
+  /**
+   * Live "5 min" view: fetches the collector's black box (its last minutes) and adds what the page
+   * doesn't have yet, older than its first event (decision Q29: on demand, never on opening).
+   */
+  const blackBoxLoaded = ref(false);
+  async function loadBlackBox(): Promise<boolean> {
+    if (blackBoxLoaded.value || connection.source.value !== "live") return blackBoxLoaded.value;
+    const data = await sessions.api<{ batches: Batch[] }>("GET", "/api/blackbox");
+    if (!data) return false;
+    const firstT = store.recording.value.events[0]?.t ?? Infinity;
+    for (const b of data.batches) {
+      const older = b.events.filter((e) => e.t < firstT);
+      if (older.length) store.ingest({ ...b, events: older, counters: undefined, snapshot: undefined });
+    }
+    blackBoxLoaded.value = true;
+    return true;
+  }
+  store.onReset(() => (blackBoxLoaded.value = false));
+
   async function deleteSession(id: number) {
     await sessions.remove(id);
     if (sessions.current.value?.id === id) backToLive();
@@ -114,7 +133,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
 
   return {
     // state, by concern
-    store, filters, playback, selection, connection, screen, liveAgents,
+    store, filters, playback, selection, connection, screen, liveAgents, loadBlackBox, blackBoxLoaded,
     /** recordings kept by the collector (useSessions) */
     library: sessions,
     // flat API (kept for tests and tools)
