@@ -29,11 +29,11 @@ export const OUTAGE_GRACE_MS = 3_000;
 
 /**
  * connecting: first connection to the collector; unreachable: collector lost;
- * locked: sign-in required; waiting: no game server and no recording yet;
+ * locked: sign-in required; refused: the collector only answers locally; waiting: no game server and no recording yet;
  * disconnected: no game server, recordings to look at; live: live traffic (or fake game);
  * replay: a recording.
  */
-export type Screen = "connecting" | "unreachable" | "locked" | "waiting" | "disconnected" | "live" | "replay";
+export type Screen = "connecting" | "unreachable" | "locked" | "refused" | "waiting" | "disconnected" | "live" | "replay";
 
 export function useSockpit(options: { maxEvents?: number } = {}) {
   const store = useRecording(options.maxEvents);
@@ -120,6 +120,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   const screen = computed<Screen>(() => {
     const src = connection.source.value;
     if (src === "locked") return "locked";
+    if (src === "refused") return "refused";
     if (src === "session") return "replay";
     if (src === "fake" || src === "idle") return "live";
     if (src === "offline") {

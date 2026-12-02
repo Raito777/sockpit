@@ -59,7 +59,13 @@ export interface StorageInfo {
 }
 
 export type LiveMessage =
-  | { type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage?: StorageInfo }
+  | {
+      type: "hello"; t: number; agents: AgentSummary[]; history: Batch[]; blackBoxMs: number; sessions: SessionInfo[]; storage?: StorageInfo;
+      /** sessions kept before the oldest (not kept) is replaced */
+      maxSessions?: number;
+      /** MCP server: open, and whether it needs a token */
+      mcp?: { enabled: boolean; token: boolean };
+    }
   | { type: "sessions"; t: number; sessions: SessionInfo[]; storage?: StorageInfo }
   | { type: "batches"; t: number; batches: Batch[] }
   | { type: "lag"; t: number; skipped: number };

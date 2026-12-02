@@ -5,11 +5,13 @@
  */
 import { SpCopyField } from "../../ui/index.js";
 
-const { url, enabled = true, recording = true } = defineProps<{
+const { url, enabled = true, token = false, recording = true } = defineProps<{
   /** MCP address, e.g. localhost:4700/mcp */
   url: string;
   /** false: the collector has MCP turned off */
   enabled?: boolean;
+  /** the MCP server needs a token (SOCKPIT_MCP_TOKEN) */
+  token?: boolean;
   /** a recording is open (otherwise: about the live traffic) */
   recording?: boolean;
 }>();
@@ -21,6 +23,7 @@ const { url, enabled = true, recording = true } = defineProps<{
     <template v-if="enabled">
       <p>Point your agent at the collector, then ask about {{ recording ? "this recording" : "what is happening" }}.</p>
       <SpCopyField :value="url" label="Copy the MCP address" />
+      <p v-if="token" class="small">Give it the token set with <code>SOCKPIT_MCP_TOKEN</code> (Authorization: Bearer …).</p>
     </template>
     <p v-else>MCP is off: set <code>SOCKPIT_MCP_TOKEN</code> on the collector to let an agent read the recordings.</p>
   </section>
@@ -44,5 +47,8 @@ h2 {
 }
 code {
   color: var(--color-text);
+}
+.small {
+  font-size: var(--text-sm);
 }
 </style>

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { useSockpit } from "../src/composables/useSockpit.js";
 import SignInScreen from "../src/features/auth/SignInScreen.vue";
+import RefusedScreen from "../src/features/auth/RefusedScreen.vue";
 import { json } from "./helpers.js";
 
 afterEach(() => {
@@ -17,6 +18,21 @@ describe("collector login", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("unreachable"); }));
     expect(await s.authState()).toBeUndefined();
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>", { headers: { "content-type": "text/html" } })));
+    expect(await s.authState()).toBeUndefined();
+  });
+
+  test("collector answering only locally: the page explains it", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "page only reachable locally", localOnly: true }, 403)));
+    const s = useSockpit();
+    const a = await s.authState();
+    expect(a?.refused).toBe(true);
+    s.connection.refuse();
+    expect(s.screen.value).toBe("refused");
+    const w = mount(RefusedScreen);
+    expect(w.text()).toContain("Sockpit only answers on this machine");
+    expect(w.text()).toContain("SOCKPIT_PASSWORD=choose-a-long-passphrase");
+    // Another 403 (origin refused): not this screen.
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "origin refused" }, 403)));
     expect(await s.authState()).toBeUndefined();
   });
 
