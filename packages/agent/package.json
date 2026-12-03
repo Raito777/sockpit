@@ -1,6 +1,6 @@
 {
   "name": "@sockpit/agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Sockpit agent: record and replay Socket.IO traffic with zero code changes and zero dependencies. The flight recorder for your WebSocket and Socket.IO traffic.",
   "keywords": [
     "socket.io",
