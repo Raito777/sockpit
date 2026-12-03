@@ -4,6 +4,8 @@ All notable changes to Sockpit are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-03
+
 ### Changed
 
 - The `sockpit/sockpit` image now runs on Node 26 LTS (was Node 24). `@sockpit/agent` still supports Node 22 and later.
@@ -36,5 +38,6 @@ First public release.
 - Self-describing SQLite file (`sockpit_readme`, column descriptions, views) and one-click export of a session for any AI.
 - Security: UI only on `localhost` without `SOCKPIT_PASSWORD`; password, `HttpOnly` cookie and rate-limited logins otherwise; cross-origin requests rejected; `SOCKPIT_TOKEN` for agents, `SOCKPIT_MCP_TOKEN` for MCP clients.
 
-[Unreleased]: https://github.com/Raito777/sockpit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Raito777/sockpit/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Raito777/sockpit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Raito777/sockpit/releases/tag/v0.1.0

@@ -1,6 +1,6 @@
 {
   "name": "sockpit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic.",
   "keywords": [
