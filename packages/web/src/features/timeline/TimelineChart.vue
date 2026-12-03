@@ -72,17 +72,17 @@ const SERIES = [
 ] as const;
 
 const lines = computed(() =>
-  SERIES.filter((s) => !hidden.includes(s.key)).map((s) => ({
-    ...s,
-    points: points
-      .map((p) => {
-        // A point stands for its second: drawn at its middle.
-        const x = (((p.t + 500 - from) / span.value) * W).toFixed(1);
-        const y = (height - 2 - (p[s.key] / yMax.value) * (height - 10)).toFixed(1);
-        return `${x},${y}`;
-      })
-      .join(" "),
-  })),
+  SERIES.filter((s) => !hidden.includes(s.key)).map((s) => {
+    // A point stands for its second: drawn at its middle.
+    const xy = points.map((p) => [((p.t + 500 - from) / span.value) * W, height - 2 - (p[s.key] / yMax.value) * (height - 10)]);
+    // The curve runs to both edges of the chart: the first and last values are held flat up to
+    // them (live, the second in progress is left out, which otherwise leaves a gap on the right).
+    if (xy.length) {
+      if (xy[0][0] > 0) xy.unshift([0, xy[0][1]]);
+      if (xy[xy.length - 1][0] < W) xy.push([W, xy[xy.length - 1][1]]);
+    }
+    return { ...s, points: xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ") };
+  }),
 );
 
 const visibleMarks = computed(() => marks.filter((m) => inView(m.t)));

@@ -6,7 +6,8 @@ prof
 .git
 docs
 bench
-**/data
-*.db
+data
+packages/*/data
+**/*.db
 *.bundle
 .github
