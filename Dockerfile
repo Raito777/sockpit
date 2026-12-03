@@ -41,7 +41,7 @@ COPY --from=build /app/packages/web/dist packages/web/dist
 COPY LICENSE ./
 LABEL org.opencontainers.image.title="Sockpit" \
       org.opencontainers.image.description="The flight recorder for your WebSocket and Socket.IO traffic" \
-      org.opencontainers.image.source="https://github.com/sockpit/sockpit" \
+      org.opencontainers.image.source="https://github.com/Raito777/sockpit" \
       org.opencontainers.image.licenses="MIT"
 USER node
 EXPOSE 4700

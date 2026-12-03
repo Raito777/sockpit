@@ -22,7 +22,7 @@ npm run collector   # collector without building (tsx)
 packages/protocol/    event format v1, described with TypeBox: TypeScript types and JSON schema (the contract)
 packages/agent/       @sockpit/agent: runs inside the observed server, zero runtime dependencies
 packages/collector/   Fastify: ingests batches, black box, SQLite sessions, live WebSocket, MCP server, serves the UI
-packages/web/         Vue 3 UI: uPlot timeline, virtualized console, Canvas 2D map, message detail
+packages/web/         Vue 3 UI: SVG timeline, virtualized console, Canvas 2D map, message detail
 bench/                benchmark: fake game server, bots, mini collector, fake page, CPU profile reader
 scripts/              docker-smoke.sh: quick checks of a built image
 ```

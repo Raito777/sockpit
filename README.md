@@ -3,7 +3,8 @@
 <h1 align="center">Sockpit</h1>
 
 <p align="center"><b>The flight recorder for your WebSocket and Socket.IO traffic.</b><br>
-Record what your real-time server did, replay it message by message, and let an AI explain what went wrong.</p>
+Record what your real-time server did, replay it message by message, and let an AI explain what went wrong.<br>
+An open-source, self-hosted alternative to <a href="https://socket.io/docs/v4/admin-ui/">Socket.IO Admin UI</a> for recording and replay.</p>
 
 <p align="center">
   <a href="https://github.com/Raito777/sockpit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Raito777/sockpit/actions/workflows/ci.yml/badge.svg"></a>
@@ -32,6 +33,22 @@ Real-time bugs are hard because they are gone by the time you look. **Sockpit ke
 - 📊 **Bandwidth by event type**, players, rooms and message rates over time.
 - 🤖 **AI-ready.** MCP tools (`why_not_received`, `trace`, `compare_sessions`…), a self-describing SQLite file, and one-click export of a session for any AI.
 - 🛡 **Safe in production.** The agent measures its own CPU cost and backs off above 3 % of a core.
+
+## Sockpit vs Socket.IO Admin UI
+
+[Socket.IO Admin UI](https://socket.io/docs/v4/admin-ui/) shows what is connected right now and lets you act on sockets. Sockpit is a flight recorder: it is built to look back at what already happened. The two work well side by side.
+
+|                                                         | Socket.IO Admin UI | Sockpit                       |
+| ------------------------------------------------------- | :----------------: | :---------------------------: |
+| Live view of clients, rooms and events                  | ✓                  | ✓                             |
+| Join, leave or disconnect sockets                       | ✓                  | — (read-only by design)       |
+| Record a moment and replay it message by message        | —                  | ✓                             |
+| Automatic capture of the 30 s before a crash or error   | —                  | ✓                             |
+| Cause → effect between incoming and outgoing messages   | —                  | ✓                             |
+| Was the message actually written to the network?        | —                  | ✓                             |
+| Bandwidth by event type                                 | —                  | ✓                             |
+| MCP server and self-describing SQLite file for AI       | —                  | ✓                             |
+| Server-side setup                                       | `instrument(io)`   | one `--import` flag, no code  |
 
 ## Quick start
 
@@ -132,6 +149,8 @@ In Docker, the MCP server stays off until you set a token: `-e SOCKPIT_MCP_TOKEN
 - **Game and collector on different hosts**: set the same `SOCKPIT_TOKEN` on both sides.
 - Cross-origin requests to the UI are rejected (no CSRF, no WebSocket hijacking). Message payloads never leave your server.
 
+Found a vulnerability? Please report it privately: see [SECURITY.md](SECURITY.md).
+
 ## Overhead
 
 When nobody is watching, the agent sends one batch of counters per second and keeps the last 30 seconds of detail in memory (a few MB). When someone watches or records, it sends every event in batches every 100 ms. Measured with 1,000 clients, 100 rooms and 1 message per second each: 2 to 4 % of one core in detailed mode depending on the machine, about 2 % once the ceiling kicks in. Recordings take about 24 MB per minute at that load.
@@ -158,8 +177,8 @@ Built with the help of [Claude](https://claude.ai).
 
 Contributions are very welcome, whether it's a bug report, an idea, a question, docs or code. Good places to start:
 
-- try Sockpit on your own project and [open an issue](https://github.com/sockpit/sockpit/issues) with what was confusing or missing;
-- an translations of the UI;
+- try Sockpit on your own project and [open an issue](https://github.com/Raito777/sockpit/issues) with what was confusing or missing;
+- translations of the UI;
 - new sources: `ws`, uWebSockets.js, Bun, Colyseus.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the project, run the tests and the benchmark.

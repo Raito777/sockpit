@@ -2,9 +2,11 @@
 
 **The flight recorder for your WebSocket and Socket.IO traffic.**
 
-The agent of [Sockpit](https://github.com/sockpit/sockpit): attach it to a Socket.IO 4 server **without changing its code**, and the Sockpit collector records every message so you can replay it, find out why a client didn't receive something, and let an AI analyze what happened. When your server crashes, the 30 seconds before the crash are already saved.
+The agent of [Sockpit](https://github.com/Raito777/sockpit): attach it to a Socket.IO 4 server **without changing its code**, and the Sockpit collector records every message so you can replay it, find out why a client didn't receive something, and let an AI analyze what happened. When your server crashes, the 30 seconds before the crash are already saved.
 
-![Sockpit: timeline, message console, network map and message detail](https://raw.githubusercontent.com/sockpit/sockpit/main/.github/assets/detail.webp)
+An open-source, self-hosted alternative to [Socket.IO Admin UI](https://socket.io/docs/v4/admin-ui/) for recording and replay.
+
+![Sockpit: timeline, message console, network map and message detail](https://raw.githubusercontent.com/Raito777/sockpit/main/.github/assets/detail.webp)
 
 - **Zero dependencies**, types included.
 - **Never reads payloads**: only event names, sources, destinations and estimated sizes. Players and room names are anonymized by default.

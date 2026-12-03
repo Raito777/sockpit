@@ -3,6 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "description": "Sockpit — the flight recorder for your WebSocket and Socket.IO traffic.",
+  "keywords": [
+    "socket.io",
+    "websocket",
+    "debugging",
+    "devtools",
+    "observability",
+    "recorder",
+    "replay",
+    "mcp",
+    "self-hosted",
+    "sockpit"
+  ],
+  "homepage": "https://github.com/Raito777/sockpit#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Raito777/sockpit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Raito777/sockpit/issues"
+  },
   "license": "MIT",
   "type": "module",
   "engines": {

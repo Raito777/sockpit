@@ -3,6 +3,11 @@
   "version": "0.0.1",
   "private": true,
   "description": "Sockpit collector: receives batches from the agent, keeps the last minutes (black box), records sessions in SQLite, streams to the web UI over WebSocket and serves it, with an MCP server for AI agents.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Raito777/sockpit.git",
+    "directory": "packages/collector"
+  },
   "license": "MIT",
   "type": "module",
   "engines": {

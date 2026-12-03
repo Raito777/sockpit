@@ -3,6 +3,11 @@
   "version": "0.0.1",
   "private": true,
   "description": "Sockpit web UI: timeline, message console, network map. Built by Vite: no server-side runtime dependency (everything is in dist/).",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Raito777/sockpit.git",
+    "directory": "packages/web"
+  },
   "license": "MIT",
   "type": "module",
   "scripts": {

@@ -1,0 +1,33 @@
+# Sockpit
+
+> Sockpit is the flight recorder for your WebSocket and Socket.IO traffic: an open-source (MIT), self-hosted tool that records what a real-time Node.js server did, replays it message by message, captures the 30 seconds before a crash, and exposes recordings to AI agents through an MCP server. It is an alternative to Socket.IO Admin UI for recording and replay.
+
+Key facts:
+
+- Two parts: the `@sockpit/agent` npm package runs inside the observed Node.js server (Node 22+, Socket.IO 4, zero dependencies, attached with `NODE_OPTIONS="--import @sockpit/agent/register"` and `SOCKPIT_URL`, no code changes); the `sockpit/sockpit` Docker image runs the collector, the web UI (port 4700) and the MCP server (`/mcp`).
+- Sockpit never captures message payloads: only event names, sources, destinations (rooms are "groups"), estimated sizes, cause → effect links, and when a message was written to the network. Players and room names are anonymized by default.
+- It is a diagnostic tool used when something looks wrong, not permanent monitoring. It is read-only: it never joins, leaves or disconnects sockets, and replay never re-sends messages.
+- Recordings are SQLite files that describe themselves: a `sockpit_readme` table, column descriptions (`sockpit_columns`) and a `last_session` view. They can be exported from the UI ("Export for AI").
+- MCP tools (read-only by default): `list_sessions`, `session_summary`, `query_events`, `trace`, `why_not_received`, `client_info`, `bandwidth`, `compare_sessions`. Queries are predefined, never free SQL. `SOCKPIT_MCP_WRITE=1` adds rate-limited recording and trigger tools. A token (`SOCKPIT_MCP_TOKEN`) is required when the collector does not listen locally.
+- Connect Claude Code: `claude mcp add --transport http sockpit http://127.0.0.1:4700/mcp` (add `--header "Authorization: Bearer <token>"` when a token is set).
+- Supported today: Socket.IO 4. Planned: `ws`, uWebSockets.js, Bun, Colyseus.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/Raito777/sockpit/main/README.md): features, quick start, MCP setup, configuration, security, overhead, how it works, comparison with Socket.IO Admin UI
+- [Agent README](https://raw.githubusercontent.com/Raito777/sockpit/main/packages/agent/README.md): `@sockpit/agent` options, `observe(io)` and `trigger(reason)` API, environment variables
+- [Event format v1](https://raw.githubusercontent.com/Raito777/sockpit/main/packages/protocol/src/index.ts): the contract between agent, collector and UI, as TypeBox schemas
+- [Recording file schema](https://raw.githubusercontent.com/Raito777/sockpit/main/packages/collector/src/schema.ts): SQLite tables and column descriptions of a recording
+- [MCP server](https://raw.githubusercontent.com/Raito777/sockpit/main/packages/collector/src/mcp.ts): tool definitions and their limits
+
+## Project
+
+- [Contributing](https://raw.githubusercontent.com/Raito777/sockpit/main/CONTRIBUTING.md): setup, tests, benchmark, how the agent observes Socket.IO
+- [Changelog](https://raw.githubusercontent.com/Raito777/sockpit/main/CHANGELOG.md)
+- [Security policy](https://raw.githubusercontent.com/Raito777/sockpit/main/SECURITY.md)
+
+## Optional
+
+- [npm package](https://www.npmjs.com/package/@sockpit/agent)
+- [Docker image](https://hub.docker.com/r/sockpit/sockpit)
+- [Socket.IO Admin UI](https://socket.io/docs/v4/admin-ui/): the official live dashboard, complementary to Sockpit

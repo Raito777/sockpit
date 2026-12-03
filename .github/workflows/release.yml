@@ -1,10 +1,11 @@
 # Release, triggered by a v<version> tag (for example v0.1.0):
 #   - @sockpit/agent on npm, with a provenance attestation;
 #   - the sockpit/sockpit image on Docker Hub (amd64 and arm64), tagged <version>, <major>.<minor> and latest.
+#   - the Docker Hub description, from .github/dockerhub/README.md.
 #
 # One-time settings (see RELEASING.md):
 #   - npm: "Trusted publisher" of @sockpit/agent = this repository and this file (release.yml), or an NPM_TOKEN secret;
-#   - Docker Hub: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets ("Read & Write" access token).
+#   - Docker Hub: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets ("Read, Write, Delete" access token: the description update needs it).
 name: Release
 
 on:
@@ -85,3 +86,11 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: mode=max
           sbom: true
+      - name: Docker Hub description
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: sockpit/sockpit
+          short-description: "The flight recorder for your WebSocket and Socket.IO traffic: record, replay, ask an AI."
+          readme-filepath: .github/dockerhub/README.md

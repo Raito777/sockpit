@@ -4,22 +4,35 @@
   "description": "Sockpit agent: record and replay Socket.IO traffic with zero code changes and zero dependencies. The flight recorder for your WebSocket and Socket.IO traffic.",
   "keywords": [
     "socket.io",
+    "socketio",
     "websocket",
-    "observability",
+    "ws",
+    "realtime",
+    "multiplayer",
     "debugging",
+    "debugger",
+    "devtools",
+    "observability",
+    "monitoring",
+    "traffic",
     "recorder",
+    "record",
     "replay",
+    "flight-recorder",
+    "crash",
     "mcp",
+    "ai",
+    "admin-ui",
     "sockpit"
   ],
-  "homepage": "https://github.com/sockpit/sockpit#readme",
+  "homepage": "https://github.com/Raito777/sockpit#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sockpit/sockpit.git",
+    "url": "git+https://github.com/Raito777/sockpit.git",
     "directory": "packages/agent"
   },
   "bugs": {
-    "url": "https://github.com/sockpit/sockpit/issues"
+    "url": "https://github.com/Raito777/sockpit/issues"
   },
   "license": "MIT",
   "type": "module",

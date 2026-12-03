@@ -3,6 +3,11 @@
   "version": "0.0.1",
   "private": true,
   "description": "Sockpit — event format v1 (contract between agent, collector and page), described with TypeBox: TypeScript types and JSON schema.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Raito777/sockpit.git",
+    "directory": "packages/protocol"
+  },
   "license": "MIT",
   "type": "module",
   "scripts": {
