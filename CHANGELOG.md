@@ -4,7 +4,7 @@ All notable changes to Sockpit are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-03
 
 First public release.
 
