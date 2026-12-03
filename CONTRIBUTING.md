@@ -4,7 +4,7 @@ Thanks for your interest! Bug reports, questions, ideas, docs and code are all w
 
 ## Setup
 
-Node 22 or later (24 recommended).
+Node 22 or later (26 recommended).
 
 ```bash
 npm install         # npm workspaces: installs every package

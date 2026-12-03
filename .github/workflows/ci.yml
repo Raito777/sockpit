@@ -1,4 +1,4 @@
-# Tests on every push: Node 22 and 24, then build the Docker image and run a quick check.
+# Tests on every push: Node 22, 24 and 26, then build the Docker image and run a quick check.
 name: CI
 
 on:
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7

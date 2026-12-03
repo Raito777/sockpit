@@ -4,6 +4,10 @@ All notable changes to Sockpit are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Changed
+
+- The `sockpit/sockpit` image now runs on Node 26 LTS (was Node 24). `@sockpit/agent` still supports Node 22 and later.
+
 ## [0.1.0] - 2026-12-03
 
 First public release.

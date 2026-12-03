@@ -10,7 +10,7 @@
 # The game in another container: same Docker network, SOCKPIT_URL=http://sockpit:4700/ingest,
 # and SOCKPIT_TOKEN on both sides. MCP server for AIs: -e SOCKPIT_MCP_TOKEN=… (off without it).
 
-FROM node:24-slim AS build
+FROM node:26-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/protocol/package.json packages/protocol/
@@ -25,7 +25,7 @@ RUN npm run build -w @sockpit/protocol -w @sockpit/collector -w @sockpit/web
 # dependencies).
 RUN rm -rf node_modules && npm ci --omit=dev -w @sockpit/collector --no-audit --no-fund
 
-FROM node:24-slim
+FROM node:26-slim
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4700 SOCKPIT_DATA=/data/sockpit.db
 WORKDIR /app
 # Recorded sessions (SQLite): keep them in a volume.
