@@ -167,3 +167,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) to set up the project, run the tests and 
 ## License
 
 [MIT](LICENSE)
+
+## Trademark
+
+The Sockpit name and logo are not covered by the MIT license.
