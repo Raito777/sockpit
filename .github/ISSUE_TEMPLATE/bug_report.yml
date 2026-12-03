@@ -1,0 +1,61 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time! For a security issue, please **don't** open an issue: see [SECURITY.md](https://github.com/Raito777/sockpit/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest setup that shows the problem (a short Socket.IO server is perfect).
+      placeholder: |
+        1. Start the collector with …
+        2. Run the server with NODE_OPTIONS="--import @sockpit/agent/register" …
+        3. …
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      multiple: true
+      options:
+        - Agent (@sockpit/agent)
+        - Collector
+        - Web UI
+        - MCP server / AI
+        - Docker image
+        - Docs
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Sockpit (agent and image), Node.js, Socket.IO, operating system.
+      placeholder: "@sockpit/agent 0.1.0, sockpit/sockpit 0.1.0, Node 24.3, Socket.IO 4.8.1, Ubuntu 24.04"
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How is the agent attached?
+      options:
+        - "--import @sockpit/agent/register (no code)"
+        - "observe(io) in code"
+        - Other
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "Lines starting with [sockpit] from your server, and the collector logs (`docker logs sockpit`). Please remove anything private."
+      render: text

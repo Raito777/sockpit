@@ -1,0 +1,40 @@
+# Dependency updates, grouped to keep the noise down.
+# Updates wait 7 days after a release (cooldown), to avoid picking up a compromised version early.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: "build(deps)"
+    ignore:
+      # Stay on the Node LTS line chosen in the Dockerfile; major upgrades are done by hand.
+      - dependency-name: node
+        update-types: [version-update:semver-major]

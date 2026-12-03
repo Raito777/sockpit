@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to Sockpit are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Versions apply to both `@sockpit/agent` on npm and the `sockpit/sockpit` Docker image.
+
+## [Unreleased]
+
+## [0.1.0] - Unreleased
+
+First public release.
+
+### Agent (`@sockpit/agent`)
+
+- Zero-code setup with `node --import @sockpit/agent/register`, configured by `SOCKPIT_*` environment variables; `observe(io)` and `trigger(reason)` for those who prefer code.
+- Works with `import` and `require`, every `new Server()` and every namespace; follows `io.adapter(...)` replacements.
+- Zero runtime dependencies, types included. Node 22+, Socket.IO 4.
+- Light standby mode when nobody is watching (counters only), full detail as soon as someone watches or records.
+- Keeps the last 30 seconds of detail in memory and sends them when a recording is triggered: uncaught exceptions and unhandled rejections (without changing how the process exits), `trigger("reason")`, network anomalies.
+- An error that keeps coming back is sent once, then counted.
+- Cause → effect: each outgoing message is linked to the incoming message whose handler sent it.
+- Tracks when a message is actually written to the network, and flags messages that were never sent.
+- Never captures payloads; players and room names are anonymized by default.
+- Measures its own CPU cost and backs off above 3 % of one core.
+
+### Collector and web UI (`sockpit/sockpit` image)
+
+- One Docker image (amd64 and arm64): collector, web UI, SQLite storage.
+- Black box of the last 5 minutes, frozen or recorded on demand; sessions recorded automatically on errors, merged and grouped by error.
+- Replay at ×0.25 to ×4 with a timeline driving the message console, the network map and the message detail.
+- Network map: server in the center, rooms as clusters, players as dots, messages as particles; private and lobby-wide rooms recognized.
+- Sessions can be kept, renamed, exported and deleted.
+- MCP server on `/mcp` with read-only tools (`list_sessions`, `session_summary`, `query_events`, `trace`, `why_not_received`, `client_info`, `bandwidth`, `compare_sessions`), and optional, rate-limited recording tools (`SOCKPIT_MCP_WRITE=1`).
+- Self-describing SQLite file (`sockpit_readme`, column descriptions, views) and one-click export of a session for any AI.
+- Security: UI only on `localhost` without `SOCKPIT_PASSWORD`; password, `HttpOnly` cookie and rate-limited logins otherwise; cross-origin requests rejected; `SOCKPIT_TOKEN` for agents, `SOCKPIT_MCP_TOKEN` for MCP clients.
+
+[Unreleased]: https://github.com/Raito777/sockpit/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Raito777/sockpit/releases/tag/v0.1.0

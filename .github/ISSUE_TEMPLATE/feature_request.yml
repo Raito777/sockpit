@@ -1,0 +1,27 @@
+name: Idea or feature request
+description: Suggest an improvement, a new WebSocket library to support, or anything missing
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem or the moment where Sockpit fell short. A real debugging story helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: Your idea, if you have one. Rough is fine.
+  - type: dropdown
+    id: library
+    attributes:
+      label: Which WebSocket library do you use?
+      options:
+        - Socket.IO
+        - ws
+        - uWebSockets.js
+        - Bun
+        - Colyseus
+        - Other
