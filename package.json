@@ -40,5 +40,15 @@
     "typescript": "~5.9.3",
     "ws": "^8.23.1",
     "@types/ws": "^8.18.2"
+  },
+  "overrides": {
+    "engine.io-client": {
+      "ws": "^8.23.1"
+    },
+    "js-beautify": {
+      "glob": "^14.0.7",
+      "editorconfig": "^4.0.3",
+      "minimatch": "^11.0.10"
+    }
   }
 }
