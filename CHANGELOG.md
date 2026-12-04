@@ -4,15 +4,24 @@ All notable changes to Sockpit are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-04
+
 ### Added
 
 - Online demo of the web UI, published with each release on GitHub Pages: https://raito777.github.io/sockpit/. A simulated game runs in the browser, with recordings made by the real collector (a crash with the 30 seconds before it, a repeated error counted ×347, a recording frozen by hand). Nothing is sent anywhere.
 - Selecting an error in a recording shows the last message the server received before it, its size against the usual size of that kind, and how long its sender had been connected: where to look first.
 - Fake game (`?fake`): Live brings it back after replaying a recording.
+- Fake game scenario with 200 players in 20 rooms and 4 teams across rooms; the online demo's live game starts with it, and its recordings play in several rooms.
+
+### Changed
+
+- Smaller message particles on the map, so players and rooms stay readable.
 
 ### Fixed
 
 - The Markdown summary of a recording said "raison" instead of "reason".
+- Map: players in a team spread over several rooms were drawn between their room and their team, outside any room. A group whose members all belong to another group too (a team) no longer hosts them: each player stays in their room, linked to the team.
+- Map: clusters and players no longer jump while others come and go; each player keeps their place in their cluster.
 
 ## [0.1.1] - 2026-12-03
 
@@ -48,6 +57,7 @@ First public release.
 - Self-describing SQLite file (`sockpit_readme`, column descriptions, views) and one-click export of a session for any AI.
 - Security: UI only on `localhost` without `SOCKPIT_PASSWORD`; password, `HttpOnly` cookie and rate-limited logins otherwise; cross-origin requests rejected; `SOCKPIT_TOKEN` for agents, `SOCKPIT_MCP_TOKEN` for MCP clients.
 
-[Unreleased]: https://github.com/Raito777/sockpit/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Raito777/sockpit/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/Raito777/sockpit/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Raito777/sockpit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Raito777/sockpit/releases/tag/v0.1.0
