@@ -75,7 +75,8 @@ function layoutFor(T: number): MapLayout {
   const state = props.recording.stateAt(T);
   if (!L || state.key !== layoutKey) {
     const { groups, loose } = groupsOf(state.clients);
-    L = layout(groups, loose);
+    // The previous layout keeps clusters and players in place.
+    L = layout(groups, loose, L);
     layoutKey = state.key;
   }
   layoutAt = now;

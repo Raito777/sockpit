@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { layout, traffic } from "../src/data/map.js";
 import { Recording } from "../src/data/recording.js";
-import { FakeGame, LARGE, SMALL } from "../src/data/generator.js";
+import { FakeGame, LARGE, ROOMS, SMALL } from "../src/data/generator.js";
 
 function recorded(scenario = SMALL, seconds = 5) {
   const rec = new Recording();
@@ -213,5 +213,70 @@ describe("map: private rooms and background group (recognized by their size)", (
     const few = layout(new Map([["lobby", ["a", "b", "c", "d", "e", "f"]]]), []);
     expect(few.backgrounds.has("lobby")).toBe(true);
     expect(particles([{ ...move, from: "a", except: ["a"], n: 5 }], 1_300, few).streaks.bcast.length / 4).toBe(5);
+  });
+});
+
+describe("map: teams across matches, and a layout that stays still", () => {
+  /** 3 matches of 4 players, and a team with one player from each match. */
+  const teams = () => new Map<string, string[]>([
+    ["match-a", ["a1", "a2", "a3", "a4"]],
+    ["match-b", ["b1", "b2", "b3", "b4"]],
+    ["match-c", ["c1", "c2", "c3", "c4"]],
+    ["team", ["a1", "b1", "c1"]],
+  ]);
+
+  test("a team (all its members are in a match too) never hosts a player: each stays in their match, linked to the team", () => {
+    // The team is not clearly bigger than the matches: comparing sizes alone placed these players between the two.
+    const L = layout(teams(), []);
+    expect([...L.crossing]).toEqual(["team"]);
+    expect(L.bridges.size).toBe(0);
+    for (const sid of ["a1", "b1", "c1"]) {
+      expect(L.host.get(sid)).toBe(`match-${sid[0]}`);
+      expect(L.links).toContainEqual({ sid, group: "team" });
+    }
+  });
+
+  test("two matches sharing a player are not crossing groups: the player is still placed between them", () => {
+    const L = layout(new Map([["m1", ["x", "p1", "p2"]], ["m2", ["x", "q1", "q2"]], ["m3", ["r1"]]]), []);
+    expect(L.crossing.size).toBe(0);
+    expect(L.bridges.has("x")).toBe(true);
+  });
+
+  test("with the previous layout, players come and go without moving the others", () => {
+    const L1 = layout(teams(), []);
+    const g = teams();
+    g.set("match-a", ["a1", "a3", "a4", "a5"]); // a2 leaves, a5 arrives
+    g.set("match-b", ["b1", "b2", "b3", "b4", "b5"]); // b5 arrives
+    const L2 = layout(g, [], L1);
+    for (const [sid, p] of L1.clients) if (sid !== "a2") expect(L2.clients.get(sid), sid).toEqual(p);
+    for (const [name, c] of L1.groups) expect(L2.groups.get(name)).toMatchObject({ x: c.x, y: c.y, r: c.r });
+    // The newcomer takes the free place nearest the center (the one a2 left, here).
+    expect(L2.clients.get("a5")).toEqual(L1.clients.get("a2"));
+    expect(L2.clients.has("a2")).toBe(false);
+  });
+
+  test("20 rooms, 200 players, 4 teams, over 20 s: nobody outside a room, and almost nobody moves without changing room", () => {
+    const game = new FakeGame(ROOMS);
+    const rec = new Recording();
+    let L: ReturnType<typeof layout> | undefined;
+    let moved = 0;
+    let t = 0;
+    for (let frame = 0; frame < 100; frame++) {
+      // One layout every 200 ms, like the map while it moves.
+      rec.ingest(game.next((t += 100)));
+      rec.ingest(game.next((t += 100)));
+      const groups = rec.groups();
+      const next = layout(groups, [], L);
+      expect(next.bridges.size).toBe(0);
+      if (L) {
+        for (const [sid, p] of next.clients) {
+          const q = L.clients.get(sid);
+          if (q && next.host.get(sid) === L.host.get(sid) && Math.hypot(p.x - q.x, p.y - q.y) > 1e-9) moved++;
+        }
+      }
+      L = next;
+    }
+    // Before: about 110 moves per second; now a cluster is laid out again now and then.
+    expect(moved / 20).toBeLessThan(3);
   });
 });

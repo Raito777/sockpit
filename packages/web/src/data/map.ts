@@ -43,6 +43,25 @@ export interface MapLayout {
    * nobody is placed in them: a ring around the map.
    */
   backgrounds: Map<string, GroupSpot>;
+  /**
+   * Crossing groups: clusters whose members all belong to another cluster too (teams spread
+   * over several matches). A player is never drawn in one while they have another group.
+   */
+  crossing: Set<string>;
+  /** What the next layout needs to keep clusters and players where they were (`layout(…, previous)`). */
+  memory: LayoutMemory;
+}
+
+/** Places given by a layout, reused by the next one. */
+export interface LayoutMemory {
+  /** cluster order */
+  order: string[];
+  /** place of each client: its box (cluster, bridge, around the server) and its index there */
+  slots: Map<string, { box: string; k: number }>;
+  /** number of places of each box */
+  capacity: Map<string, number>;
+  /** center of each bridge */
+  bridgeAt: Map<string, Point>;
 }
 
 const GOLDEN = 2.399963229728653;
@@ -60,18 +79,23 @@ const BACKGROUND_MIN = 5;
  * Then, clusters around the server, ordered so that groups sharing members
  * are neighbors: on a circle up to 12 groups, beyond that on concentric rings.
  * A client in a single group is in its cluster. A client in several groups is in the cluster
- * of its main group (clearly smaller than the others: its match rather than its team);
- * otherwise it is placed at the barycenter of its clusters, between them, with the other clients of the same
- * groups. In both cases, it is linked to the clusters of its other groups. Clients without a
- * cluster are spread around the server (over the whole disc if there is no cluster).
+ * of its main group: leaving aside crossing groups (all of whose members are in another cluster
+ * too: a team across matches), its only group, or the clearly smallest one (its match rather than
+ * a general lobby); otherwise it is placed at the barycenter of its clusters, between them, with the
+ * other clients of the same groups. In both cases, it is linked to the clusters of its other
+ * groups. Clients without a cluster are spread around the server (over the whole disc if there
+ * is no cluster).
+ * With `previous` (the layout drawn just before), nothing moves needlessly: same groups, same
+ * cluster order; each client keeps its place in its cluster while others come and go.
  * Coordinates in [0, 1] × [0, 1].
  */
-export function layout(groups: Map<string, string[]>, loose: string[]): MapLayout {
+export function layout(groups: Map<string, string[]>, loose: string[], previous?: MapLayout): MapLayout {
   const server = { x: 0.5, y: 0.5 };
   const out: MapLayout = {
     server, groups: new Map(), clients: new Map(), members: groups, multi: new Map(), links: [], bridges: new Set(), host: new Map(),
-    inboxes: new Map(), backgrounds: new Map(),
+    inboxes: new Map(), backgrounds: new Map(), crossing: new Set(), memory: { order: [], slots: new Map(), capacity: new Map(), bridgeAt: new Map() },
   };
+  const memory = out.memory;
 
   // Groups of each client.
   const memberOf = new Map<string, string[]>();
@@ -95,9 +119,15 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
   const groupsOf = new Map<string, string[]>();
   for (const [g, sids] of clustered) for (const sid of sids) push(groupsOf, sid, g);
   for (const [sid, gs] of groupsOf) if (gs.length > 1) out.multi.set(sid, gs.sort());
+  // Crossing groups: every member also belongs to another cluster (a team across matches).
+  for (const [g, sids] of clustered) if (sids.length > 1 && sids.every((sid) => groupsOf.get(sid)!.length > 1)) out.crossing.add(g);
 
-  // Clusters, in the order that brings groups sharing members together.
-  const order = orderGroups([...clustered.keys()].sort(), out.multi);
+  // Clusters, in the order that brings groups sharing members together. Same groups as the
+  // previous layout: same order, so that no cluster moves when players come and go.
+  const names = [...clustered.keys()].sort();
+  const same = previous !== undefined && previous.memory.order.length === names.length && previous.memory.order.every((g) => clustered.has(g));
+  const order = same ? previous.memory.order : orderGroups(names, out.multi);
+  memory.order = order;
   const spots = placeGroups(order.length);
   order.forEach((g, i) => out.groups.set(g, { ...spots.at[i], r: spots.r, size: clustered.get(g)!.length }));
 
@@ -112,13 +142,16 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
         continue;
       }
       if (gs[0] !== g) continue; // handled once, with its first group
-      const at = barycentre(gs, out.groups);
-      const host = mainGroup(gs, clustered) ?? nearestGroup(at, out.groups, gs);
+      // A crossing group (a team) is never where the player is drawn while they have another one.
+      const own = gs.filter((x) => !out.crossing.has(x));
+      const candidates = own.length ? own : gs;
+      const at = barycentre(candidates, out.groups);
+      const host = candidates.length === 1 ? candidates[0] : mainGroup(candidates, clustered) ?? nearestGroup(at, out.groups, candidates);
       if (host) {
         push(hosted, host, sid);
         for (const other of gs) if (other !== host) out.links.push({ sid, group: other });
       } else {
-        const key = gs.join("\u0000");
+        const key = candidates.join("\u0000");
         let b = bridges.get(key);
         if (!b) bridges.set(key, (b = { at, sids: [] }));
         b.sids.push(sid);
@@ -126,17 +159,21 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
       }
     }
   }
+  const prev = same ? previous.memory : undefined;
   for (const [g, sids] of hosted) {
     const c = out.groups.get(g)!;
-    sids.forEach((sid, k) => {
-      const p = spiral(k, sids.length);
+    const box = `g:${g}`;
+    const { slot, cap } = slots(box, sids, prev, memory);
+    for (const sid of sids) {
+      const p = spiral(slot.get(sid)!, cap);
       out.clients.set(sid, { x: c.x + p.x * c.r, y: c.y + p.y * c.r });
       out.host.set(sid, g);
-    });
+    }
   }
-  for (const b of bridges.values()) {
-    // Away from the server, so as not to hide it.
-    let { x, y } = b.at;
+  for (const [key, b] of bridges) {
+    const box = `b:${key}`;
+    // Away from the server, so as not to hide it; kept where it was while it exists.
+    let { x, y } = prev?.bridgeAt.get(box) ?? b.at;
     const dx = x - 0.5;
     const dy = y - 0.5;
     const d = Math.hypot(dx, dy);
@@ -146,23 +183,67 @@ export function layout(groups: Map<string, string[]>, loose: string[]): MapLayou
       x = 0.5 + ux * 0.14;
       y = 0.5 + uy * 0.14;
     }
-    const rb = Math.min(spots.r, 0.006 + 0.006 * Math.sqrt(b.sids.length));
-    b.sids.forEach((sid, k) => {
-      const p = spiral(k, b.sids.length);
+    memory.bridgeAt.set(box, { x, y });
+    const { slot, cap } = slots(box, b.sids, prev, memory);
+    const rb = Math.min(spots.r, 0.006 + 0.006 * Math.sqrt(cap));
+    for (const sid of b.sids) {
+      const p = spiral(slot.get(sid)!, cap);
       out.clients.set(sid, { x: x + p.x * rb, y: y + p.y * rb });
       out.bridges.add(sid);
-    });
+    }
   }
   // No cluster (no group, or only a private room or a background group): around the
   // server; over the whole disc if there is no cluster at all (a lobby shared by everyone, for example).
   const free = [...[...memberOf.keys()].filter((sid) => !groupsOf.has(sid)).sort(), ...loose];
   const [lo, hi] = out.groups.size ? [0.06, 0.13] : [0.08, 0.44];
-  free.forEach((sid, k) => {
-    const rr = Math.sqrt(lo * lo + ((k + 0.5) / free.length) * (hi * hi - lo * lo));
+  const { slot, cap } = slots(out.groups.size ? "free" : "free:disc", free, previous?.memory, memory);
+  for (const sid of free) {
+    const k = slot.get(sid)!;
+    const rr = Math.sqrt(lo * lo + ((k + 0.5) / cap) * (hi * hi - lo * lo));
     const a = k * GOLDEN;
     out.clients.set(sid, { x: 0.5 + rr * Math.cos(a), y: 0.5 + rr * Math.sin(a) });
-  });
+  }
   return out;
+}
+
+/**
+ * Places in a box when they are counted (again): a quarter more than its clients, plus 3. A few
+ * arrivals then move nobody, even in a small cluster.
+ */
+const HEADROOM = 1.25;
+const EXTRA = 3;
+
+/**
+ * Places of the clients of a box (a cluster, a bridge, the area around the server): each one keeps
+ * the place it had in the previous layout; a newcomer takes the first free one (nearest the
+ * center). The places are only counted again when the box overflows or is down to a third of
+ * them: only then is everyone placed again. Measured with 200 players in 20 rooms and 4 teams:
+ * about one player per second moves without changing group (112 before).
+ */
+function slots(box: string, sids: string[], prev: LayoutMemory | undefined, memory: LayoutMemory): { slot: Map<string, number>; cap: number } {
+  const slot = new Map<string, number>();
+  const before = prev?.capacity.get(box);
+  const keep = before !== undefined && sids.length <= before && sids.length * 3 > before;
+  const cap = keep ? before : Math.ceil(sids.length * HEADROOM) + EXTRA;
+  if (keep) {
+    const taken = new Set<number>();
+    for (const sid of sids) {
+      const old = prev!.slots.get(sid);
+      if (old && old.box === box && old.k < cap && !taken.has(old.k)) { slot.set(sid, old.k); taken.add(old.k); }
+    }
+    let k = 0;
+    for (const sid of sids) {
+      if (slot.has(sid)) continue;
+      while (taken.has(k)) k++;
+      slot.set(sid, k);
+      taken.add(k);
+    }
+  } else {
+    sids.forEach((sid, k) => slot.set(sid, k));
+  }
+  for (const [sid, k] of slot) memory.slots.set(sid, { box, k });
+  memory.capacity.set(box, cap);
+  return { slot, cap };
 }
 
 function push<K, V>(m: Map<K, V[]>, k: K, v: V) {
