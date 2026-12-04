@@ -85,6 +85,9 @@ const savedInfo = computed(() => {
   return `Saved a recording of the last ${spanText((x.endedAt ?? x.startedAt) - x.startedAt)} · ${num(x.events)} messages${x.bytes !== undefined ? ` · ${formatBytes(x.bytes)}` : ""}`;
 });
 const fake = computed(() => s.source.value === "fake");
+/** Freeze and Record: with a collector, or a transport that records the fake game (online demo) */
+const about = s.library.transport.about;
+const canRecord = computed(() => !fake.value || !!about?.records);
 </script>
 
 <template>
@@ -118,12 +121,12 @@ const fake = computed(() => s.source.value === "fake");
       </SpButton>
       <span class="following">{{ s.live.value ? "Following live" : `Held at ${clock(s.cursor.value ?? to)}` }}</span>
       <span class="spacer" />
-      <template v-if="!fake">
+      <template v-if="canRecord">
         <SpButton :disabled="busy" @click="freeze">Freeze the last 5 min</SpButton>
         <SpButton v-if="!rec" variant="outline" tone="warning" :disabled="busy" @click="record"><span class="rec" />Record, up to 10 min</SpButton>
         <SpButton v-else variant="solid" tone="warning" :disabled="busy" @click="stop"><SpIcon name="stop" :size="12" />Stop recording</SpButton>
       </template>
-      <SpButton v-else variant="outline" tone="warning" @click="s.triggerFake('fake error from the page')">Raise a fake error</SpButton>
+      <SpButton v-if="fake" variant="outline" tone="warning" @click="s.triggerFake('fake error from the page')">Raise a fake error</SpButton>
     </div>
 
     <SpNotice v-if="saved" class="notice" dismissible @dismiss="saved = null">
@@ -132,9 +135,10 @@ const fake = computed(() => s.source.value === "fake");
     </SpNotice>
 
     <p class="help">
-      <template v-if="!fake">
+      <template v-if="canRecord">
         Sockpit always keeps the last 5 minutes. <strong>Freeze</strong> saves them as a recording. <strong>Record</strong> starts a new
         one that stops after 10 minutes, or when you press Stop.
+        <template v-if="fake"><strong>Raise a fake error</strong> records the 30 seconds before it and the 30 after, as a real crash would.</template>
       </template>
       <template v-else>Fake data, generated in the page: nothing is recorded.</template>
       Space hold · R record · / filter

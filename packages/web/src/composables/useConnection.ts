@@ -37,7 +37,12 @@ export interface ConnectionHooks {
   ingest: (b: Batch) => void;
   reset: () => void;
   setSessions: (list: SessionInfo[], storage?: StorageInfo) => void;
+  /** every batch of the fake game, even while a recording is replayed (the online demo records them) */
+  onFakeBatch?: (b: Batch) => void;
 }
+
+/** Fake game: what the page shows again when coming back from a replay (like the collector's history). */
+const FAKE_HISTORY_MS = 30_000;
 
 const RETRY_MIN_MS = 2_000;
 const RETRY_MAX_MS = 10_000;
@@ -263,14 +268,19 @@ export function useConnection(hooks: ConnectionHooks) {
     socket?.close();
   }
 
-  /** Back to the live feed (after a replay). */
+  /** Back to the live feed (after a replay): the collector, or the fake game, which kept running. */
   function resume() {
     if (liveUrl) connectLive(liveUrl);
+    else if (game) {
+      source.value = "fake";
+      hooks.reset();
+      agents.value = [];
+      for (const b of fakeHistory) ingest(b);
+    }
   }
 
-  /** Detaches the live feed to replay a session. */
+  /** Detaches the live feed to replay a session. The fake game keeps running, unseen. */
   function enterReplay() {
-    stopFake();
     disconnectLive();
     lastBatchT.clear();
     source.value = "session";
@@ -286,6 +296,7 @@ export function useConnection(hooks: ConnectionHooks) {
 
   let game: FakeGame | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let fakeHistory: Batch[] = [];
   const scenario = shallowRef<Scenario | null>(null);
 
   function startFake(next: Scenario, tickMs = 100) {
@@ -297,13 +308,20 @@ export function useConnection(hooks: ConnectionHooks) {
     scenario.value = next;
     game = new FakeGame(next);
     const g = game;
-    timer = setInterval(() => ingest(g.next(Date.now())), tickMs);
+    timer = setInterval(() => {
+      const b = g.next(Date.now());
+      fakeHistory.push(b);
+      while (fakeHistory[0].t < b.t - FAKE_HISTORY_MS) fakeHistory.shift();
+      hooks.onFakeBatch?.(b);
+      if (source.value === "fake") ingest(b);
+    }, tickMs);
   }
 
   function stopFake() {
     if (timer) clearInterval(timer);
     timer = undefined;
     game = undefined;
+    fakeHistory = [];
   }
 
   function triggerFake(reason = "page button") {

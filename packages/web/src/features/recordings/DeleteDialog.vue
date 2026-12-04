@@ -9,7 +9,7 @@ import { SpButton, SpDialog } from "../../ui/index.js";
 import { clockDuration, dayTime, duration, num, recordingTitle } from "./format.js";
 
 const open = defineModel<boolean>("open", { required: true });
-const { session, exportUrl } = defineProps<{ session: SessionInfo | null; exportUrl: string }>();
+const { session, exportUrl } = defineProps<{ session: SessionInfo | null; /** null: no export here */ exportUrl: string | null }>();
 const emit = defineEmits<{ confirm: [id: number]; exported: [] }>();
 
 function confirm() {
@@ -25,10 +25,12 @@ function confirm() {
       <p class="meta">
         {{ dayTime(session.startedAt) }} · {{ clockDuration(duration(session)) }} · {{ num(session.events) }} messages<template v-if="session.bytes !== undefined"> · {{ formatBytes(session.bytes) }}</template>
       </p>
-      <p class="warn">It is removed from the collector for good, and Sockpit can't bring it back. If you might need it, export it first.</p>
+      <p class="warn">
+        It is removed from the collector for good, and Sockpit can't bring it back.<template v-if="exportUrl"> If you might need it, export it first.</template>
+      </p>
     </template>
     <template #actions>
-      <SpButton variant="link" :href="exportUrl" download class="first" @click="emit('exported')">Export for AI first</SpButton>
+      <SpButton v-if="exportUrl" variant="link" :href="exportUrl" download class="first" @click="emit('exported')">Export for AI first</SpButton>
       <!-- eslint-disable-next-line vuejs-accessibility/no-autofocus -- the safe choice of a destructive dialog -->
       <SpButton autofocus @click="open = false">Cancel</SpButton>
       <SpButton variant="solid" tone="danger" @click="confirm">Delete recording</SpButton>

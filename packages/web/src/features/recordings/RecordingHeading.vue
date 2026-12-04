@@ -13,6 +13,7 @@ import { capturedBy, dayTimeSec, num, recordingTitle, repeats, spanText, duratio
 const s = useSockpitContext();
 const actions = useRecordingActions();
 const { state: copyState, copy } = useClipboard(2_500);
+const about = s.library.transport.about;
 
 const session = computed(() => s.library.current.value);
 const rep = computed(() => (session.value ? repeats(session.value) : null));
@@ -59,8 +60,23 @@ const copyNotice = computed(() => (copyState.value === "copied" ? "Summary copie
     <template v-if="session" #actions>
       <SpMenu label="Export this recording" :width="330">
         <template #trigger>Export<SpIcon name="chevron-down" :size="12" /></template>
-        <SpMenuItem :href="s.library.exportUrl(session.id)" download description="A file with every message and its cause, to give to an AI." @select="actions.exported">
+        <SpMenuItem
+          v-if="s.library.exportUrl(session.id)"
+          :href="s.library.exportUrl(session.id)!"
+          download
+          description="A file with every message and its cause, to give to an AI."
+          @select="actions.exported"
+        >
           Export for AI
+        </SpMenuItem>
+        <SpMenuItem
+          v-else-if="about"
+          :href="about.installUrl"
+          target="_blank"
+          rel="noopener"
+          description="Exports are made by the collector: not available in this demo."
+        >
+          Install Sockpit to export recordings
         </SpMenuItem>
         <SpMenuItem description="A few lines about this recording, to paste in a ticket." @select="copySummary">
           {{ copyNotice || "Copy a text summary" }}

@@ -13,8 +13,21 @@ import type { SessionInfo, StorageInfo } from "../data/live.js";
 /** How the page reaches the collector's API (`/api/...` paths, same contract as `fetch`). */
 export interface Transport {
   fetch(path: string, init?: RequestInit): Promise<Response>;
-  /** address of a session's export file (SQLite), for a download link */
-  exportUrl(id: number): string;
+  /** address of a session's export file (SQLite), for a download link; null: no export here */
+  exportUrl(id: number): string | null;
+  /** recordings that don't come from a collector (online demo): what the page says about it */
+  about?: TransportAbout;
+}
+
+export interface TransportAbout {
+  /** next to the name in the header, e.g. "Demo" */
+  badge: string;
+  /** under the recordings list */
+  listNote: string;
+  /** where to install Sockpit (header, export, Ask an AI) */
+  installUrl: string;
+  /** Freeze and Record work on the fake game */
+  records: boolean;
 }
 
 /** The collector's HTTP API, on the page's own origin. */

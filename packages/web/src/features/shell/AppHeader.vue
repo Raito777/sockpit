@@ -11,6 +11,7 @@ const { showMode = true } = defineProps<{ /** hide the Live / Replay switch (sig
 defineSlots<{ default?(): unknown; status?(): unknown; actions?(): unknown }>();
 
 const s = useSockpitContext();
+const about = s.library.transport.about;
 
 type Mode = "live" | "replay";
 const mode = computed<Mode>({
@@ -39,12 +40,14 @@ const options = computed<SegmentedOption<Mode>[]>(() => {
     <div class="brand">
       <SpLogo :size="30" />
       <span class="name">Sockpit</span>
-      <span v-if="s.source.value === 'fake'" class="fake">Fake data</span>
+      <span v-if="about" class="fake">{{ about.badge }}</span>
+      <span v-else-if="s.source.value === 'fake'" class="fake">Fake data</span>
     </div>
     <SpSegmented v-if="showMode" v-model="mode" label="Mode" :options="options" />
     <div class="title"><slot /></div>
     <slot name="status" />
     <div v-if="$slots.actions" class="actions"><slot name="actions" /></div>
+    <SpButton v-if="about" variant="solid" size="sm" :href="about.installUrl" target="_blank" rel="noopener">Install Sockpit</SpButton>
     <SpButton v-if="s.connection.authRequired.value" variant="ghost" size="sm" @click="s.logout()">Sign out</SpButton>
   </header>
 </template>

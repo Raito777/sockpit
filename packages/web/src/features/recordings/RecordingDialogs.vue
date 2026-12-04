@@ -27,7 +27,7 @@ const renaming = computed({
   <DeleteDialog
     v-model:open="deleting"
     :session="actions.toDelete.value"
-    :export-url="actions.toDelete.value ? s.library.exportUrl(actions.toDelete.value.id) : ''"
+    :export-url="actions.toDelete.value ? s.library.exportUrl(actions.toDelete.value.id) : null"
     @confirm="actions.confirmDelete"
     @exported="actions.exported"
   />

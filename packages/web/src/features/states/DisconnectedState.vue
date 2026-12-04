@@ -39,7 +39,7 @@ const isWindows = typeof navigator !== "undefined" && /win/i.test(navigator.plat
       </p>
       <div class="actions">
         <SpButton variant="solid" size="lg" @click="s.openSession(captured.id)">Open the recording it captured</SpButton>
-        <SpButton size="lg" :href="s.library.exportUrl(captured.id)" download @click="actions.exported">Export for AI</SpButton>
+        <SpButton v-if="s.library.exportUrl(captured.id)" size="lg" :href="s.library.exportUrl(captured.id)!" download @click="actions.exported">Export for AI</SpButton>
       </div>
       <p class="note">Exporting keeps the recording: it will not be replaced by newer ones.</p>
     </template>

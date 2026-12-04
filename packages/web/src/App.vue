@@ -55,7 +55,7 @@ useHotkeys(
     },
     "/": () => consoleRef.value?.focusSearch(),
     r: () => {
-      if (screen.value !== "live" || s.source.value === "fake") return;
+      if (screen.value !== "live" || (s.source.value === "fake" && !s.library.transport.about?.records)) return;
       if (s.recordingSession.value) void s.stopRecording();
       else void s.startRecording();
     },

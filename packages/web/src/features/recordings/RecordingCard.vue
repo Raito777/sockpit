@@ -9,13 +9,16 @@ import type { SessionInfo } from "../../data/live.js";
 import { SpBadge, SpIcon, SpMenu, SpMenuItem, SpSparkline } from "../../ui/index.js";
 import { dayTime, recordingKind, recordingMeta, recordingTitle, repeats } from "./format.js";
 
-const { session, current = false, fresh = false, exportUrl } = defineProps<{
+const { session, current = false, fresh = false, exportUrl, installUrl } = defineProps<{
   session: SessionInfo;
   /** the recording being replayed */
   current?: boolean;
   /** just saved from this page */
   fresh?: boolean;
-  exportUrl: string;
+  /** null: no export here (online demo) */
+  exportUrl: string | null;
+  /** where to install Sockpit, when there is no export */
+  installUrl?: string;
 }>();
 const emit = defineEmits<{ open: []; keep: [kept: boolean]; remove: []; exported: [] }>();
 
@@ -52,7 +55,8 @@ const marker = computed(() => {
     <div class="menu">
       <SpMenu :label="`More actions for ${title}`" icon-only variant="ghost" size="sm" align="end" :width="220">
         <template #trigger><SpIcon name="more" /></template>
-        <SpMenuItem :href="exportUrl" download @select="emit('exported')">Export for AI</SpMenuItem>
+        <SpMenuItem v-if="exportUrl" :href="exportUrl" download @select="emit('exported')">Export for AI</SpMenuItem>
+        <SpMenuItem v-else-if="installUrl" :href="installUrl" target="_blank" rel="noopener">Install Sockpit to export recordings</SpMenuItem>
         <SpMenuItem @select="emit('keep', !session.kept)">{{ session.kept ? "Don't keep" : "Keep" }}</SpMenuItem>
         <SpMenuItem tone="danger" @select="emit('remove')">Delete…</SpMenuItem>
       </SpMenu>

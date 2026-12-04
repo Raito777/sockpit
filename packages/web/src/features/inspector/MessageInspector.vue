@@ -57,7 +57,13 @@ const fields = computed<[string, string][]>(() => {
   return rows;
 });
 
-const mcpUrl = computed(() => `${typeof location === "undefined" ? "localhost:4700" : location.host}/mcp`);
+const about = s.library.transport.about;
+/** without a collector (online demo): the address of a default install */
+const mcpUrl = computed(() => `${about || typeof location === "undefined" ? "localhost:4700" : location.host}/mcp`);
+const summary = computed(() => {
+  const id = s.library.current.value?.id;
+  return id === undefined ? undefined : () => s.library.summary(id);
+});
 const route = (x: ObsEvent) => `${eventName(x) || KIND_NAMES[x.k]} · ${clock(x.t)}`;
 </script>
 
@@ -140,6 +146,8 @@ const route = (x: ObsEvent) => `${eventName(x) || KIND_NAMES[x.k]} · ${clock(x.
       :enabled="s.connection.mcp.value?.enabled ?? true"
       :token="s.connection.mcp.value?.token ?? false"
       :recording="s.screen.value === 'replay'"
+      :install-url="about?.installUrl"
+      :summary="summary"
     />
   </div>
 </template>

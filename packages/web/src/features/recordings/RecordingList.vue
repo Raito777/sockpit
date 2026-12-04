@@ -22,6 +22,7 @@ const done = computed(() => s.library.sessions.value.filter((x) => x.endedAt !==
 const totalBytes = computed(() => s.library.sessions.value.reduce((n, x) => n + (x.bytes ?? 0), 0));
 const countLabel = computed(() => `${done.value.length} of ${max}${totalBytes.value ? ` · ${formatBytes(totalBytes.value)}` : ""}`);
 const LIMIT_MS = 10 * 60_000;
+const about = s.library.transport.about;
 </script>
 
 <template>
@@ -46,6 +47,7 @@ const LIMIT_MS = 10 * 60_000;
         :current="s.library.current.value?.id === x.id"
         :fresh="s.library.fresh.value === x.id"
         :export-url="s.library.exportUrl(x.id)"
+        :install-url="about?.installUrl"
         @open="s.openSession(x.id)"
         @keep="(k) => actions.keep(x, k)"
         @remove="actions.askDelete(x)"
@@ -57,6 +59,7 @@ const LIMIT_MS = 10 * 60_000;
       <p>A recording appears here by itself when the game raises an error, or when you freeze the last 5 minutes or press Record.</p>
     </div>
 
+    <p v-if="about" class="note">{{ about.listNote }}</p>
     <p class="legend">
       Orange tick = trigger. ×N = the same error happened again: counted, not recorded again. Beyond {{ max }} recordings, the
       oldest one that isn't kept is replaced. Exporting or keeping a recording protects it.
@@ -116,6 +119,15 @@ h2 {
 .empty-title {
   font-weight: var(--weight-semibold);
   color: var(--color-text);
+}
+.note {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+  color: var(--color-text-secondary);
 }
 .legend {
   margin-top: auto;

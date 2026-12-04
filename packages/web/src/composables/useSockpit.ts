@@ -35,13 +35,22 @@ export const OUTAGE_GRACE_MS = 3_000;
  */
 export type Screen = "connecting" | "unreachable" | "locked" | "refused" | "waiting" | "disconnected" | "live" | "replay";
 
-export function useSockpit(options: { maxEvents?: number; /** collector API (default: HTTP on this origin) */ transport?: Transport } = {}) {
+export interface SockpitOptions {
+  maxEvents?: number;
+  /** collector API (default: HTTP on this origin) */
+  transport?: Transport;
+  /** every batch of the fake game (the online demo records them) */
+  onFakeBatch?: (b: Batch) => void;
+}
+
+export function useSockpit(options: SockpitOptions = {}) {
   const store = useRecording(options.maxEvents);
   const filters = useFilters(store);
   const connection = useConnection({
     ingest: (b) => store.ingest(b),
     reset: () => store.reset(),
     setSessions: (list, st) => sessions.setList(list, st),
+    onFakeBatch: options.onFakeBatch,
   });
   const playback = usePlayback(store, { isReplay: () => connection.source.value === "session" });
   const selection = useSelection(store, filters, playback);
