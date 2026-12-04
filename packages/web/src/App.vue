@@ -4,9 +4,11 @@
  * screen and wires the keyboard shortcuts.
  *
  * Source: the collector if it answers (page served by it, or `npm run dev` with the collector
- * running); otherwise the fake game. `?fake` forces the fake game.
+ * running); otherwise the fake game. `?fake` forces the fake game. Online demo (`demo`, given by
+ * main.ts in that build only): the fake game and recordings from static files.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import type { DemoSetup } from "./demo/setup.js";
 import { provideSockpit, useSockpit } from "./composables/useSockpit.js";
 import { SMALL } from "./data/generator.js";
 import { triggersOf } from "./features/timeline/model.js";
@@ -30,7 +32,9 @@ import WaitingState from "./features/states/WaitingState.vue";
 import UnreachableState from "./features/states/UnreachableState.vue";
 import DisconnectedState from "./features/states/DisconnectedState.vue";
 
-const s = provideSockpit(useSockpit());
+const { demo } = defineProps<{ demo?: DemoSetup }>();
+
+const s = provideSockpit(useSockpit(demo ? { transport: demo.transport, onFakeBatch: (b) => demo.transport.record(b) } : {}));
 provideRecordingActions(s);
 
 const liveUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`;
@@ -69,6 +73,7 @@ const onVisibility = () => s.setHidden(document.visibilityState === "hidden");
 
 onMounted(async () => {
   document.addEventListener("visibilitychange", onVisibility);
+  if (demo) return demo.start(s);
   // Does the collector answer? (page served by it, or proxied by Vite in development)
   const auth = new URLSearchParams(location.search).has("fake") ? undefined : await s.authState();
   if (!auth) return s.startFake(SMALL);
@@ -106,6 +111,7 @@ function signedIn() {
     </template>
 
     <template v-if="workspace">
+      <component :is="demo.welcome" v-if="demo && screen === 'live'" />
       <ReplayTimeline v-if="screen === 'replay'" />
       <LiveTimeline v-else />
       <div class="work">

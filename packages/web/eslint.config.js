@@ -5,7 +5,7 @@ import vueA11y from "eslint-plugin-vuejs-accessibility";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**"] },
+  { ignores: ["dist/**", "dist-demo/**", ".demo-data/**", "node_modules/**"] },
   ...tseslint.configs.recommended,
   ...pluginVue.configs["flat/recommended"],
   ...vueA11y.configs["flat/recommended"],

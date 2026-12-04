@@ -13,6 +13,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
+    "demo-data": "tsx --conditions=@sockpit/source --disable-warning=ExperimentalWarning ../../scripts/demo-data.ts .demo-data",
+    "build:demo": "npm run demo-data && vue-tsc --noEmit && vite build --mode demo",
+    "dev:demo": "npm run demo-data && vite --mode demo",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "vue-tsc --noEmit",
