@@ -11,3 +11,5 @@ packages/*/data
 **/*.db
 *.bundle
 .github
+**/dist-demo
+**/.demo-data
