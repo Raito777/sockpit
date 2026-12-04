@@ -231,17 +231,18 @@ function draw() {
   if (!groupedMode.value && P.load > PARTICLE_BUDGET) groupedMode.value = true;
   else if (groupedMode.value && P.load < PARTICLE_BUDGET * 0.6) groupedMode.value = false;
   particleCount.value = P.count;
-  // Subtle trail, clearly visible head; a particle standing for a whole cluster is
-  // a bit bigger (capped size, otherwise 1,000 players make an unreadable spray).
+  // Subtle trail, small head (smaller than a player's dot, so players stay readable); a
+  // particle standing for a whole cluster is a bit bigger (capped size, otherwise 1,000
+  // players make an unreadable spray).
   ctx.lineCap = "round";
-  const head = Math.max(1.6, Math.min(3, side / 220));
+  const head = Math.max(1, Math.min(1.9, side / 340));
   for (const kind of Object.keys(P.streaks) as ParticleKind[]) {
     const s = P.streaks[kind];
     if (!s.length) continue;
     ctx.strokeStyle = COLORS[kind];
     ctx.fillStyle = COLORS[kind];
-    ctx.lineWidth = 1.2;
-    ctx.globalAlpha = P.count > 800 ? 0.2 : 0.4;
+    ctx.lineWidth = 0.8;
+    ctx.globalAlpha = P.count > 800 ? 0.18 : 0.35;
     ctx.beginPath();
     for (let i = 0; i < s.length; i += 4) { ctx.moveTo(X(s[i]), Y(s[i + 1])); ctx.lineTo(X(s[i + 2]), Y(s[i + 3])); }
     ctx.stroke();
@@ -249,7 +250,7 @@ function draw() {
     ctx.beginPath();
     for (let i = 0; i < s.length; i += 4) {
       const w = P.heavy[kind][i / 4];
-      const r = w > 1 ? Math.min(head * 1.8, head + Math.log2(w) * 0.4) : head;
+      const r = w > 1 ? Math.min(head * 1.8, head + Math.log2(w) * 0.3) : head;
       const x = X(s[i + 2]);
       const y = Y(s[i + 3]);
       ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, Math.PI * 2);
