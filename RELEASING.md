@@ -6,6 +6,8 @@ Pushing a `v<version>` tag to GitHub runs `.github/workflows/release.yml`:
 2. `@sockpit/agent` published to npm, with a provenance attestation (a verifiable link between the package and this repository);
 3. the `sockpit/sockpit` image published to Docker Hub for `linux/amd64` and `linux/arm64`, tagged `<version>`, `<major>.<minor>` and `latest`, with an SBOM and provenance; the Docker Hub description is updated from `.github/dockerhub/README.md`.
 
+The same tag runs `.github/workflows/demo.yml`: the online demo of the page (`npm run build:demo -w @sockpit/web`) published to GitHub Pages, <https://raito777.github.io/sockpit/>, so the demo shows the released version.
+
 The other packages (`@sockpit/protocol`, `@sockpit/collector`, `@sockpit/web`) are not published to npm: the collector and the web UI ship in the image.
 
 ## One-time settings
@@ -34,6 +36,8 @@ On free accounts, rulesets only apply to public repositories. Without the CLI: S
 Recommended, by hand: a **tag ruleset** on `v*` with *Restrict deletions*, *Block force pushes* and *Restrict updates*, so that a released tag can't be moved or deleted.
 
 Also by hand: Settings → General → **Social preview** → *Edit* → *Upload an image* → `.github/assets/social-preview.png` (1280 × 640; no API for this setting).
+
+**GitHub Pages (online demo).** Settings → Pages → *Build and deployment* → Source: **GitHub Actions**. The first deployment creates the `github-pages` environment; to publish the demo without a new tag: Actions → Demo → *Run workflow*, choosing the latest `v*` tag.
 
 **`release` environment.** Settings → Environments → New environment → `release`. Optional but recommended: *Required reviewers* (publishing waits for an approval in the Actions tab) and *Deployment branches and tags* limited to `v*` tags.
 
