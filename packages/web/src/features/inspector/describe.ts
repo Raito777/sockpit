@@ -96,3 +96,61 @@ export function writeSummary(writes: Extract<ObsEvent, { k: "wire" }>[]): { titl
   if (!slow.length) return { title: `${plural(writes.length, "player")} waited a little`, detail, slow: false };
   return { title: `${plural(new Set(slow.map((w) => w.sid)).size, "player")} waited more than ${SLOW_WRITE_MS} ms`, detail, slow: true };
 }
+
+/** How far back to look for the last message received before a trigger, and to size its kind. */
+const BEFORE_TRIGGER_MS = 30_000;
+
+export interface LastReceived {
+  message: Extract<ObsEvent, { k: "in" }>;
+  /** median size of the other messages of that kind in the 30 s before (undefined: too few) */
+  usualBytes?: number;
+  /** the sender connected this long before (undefined: before the recording) */
+  connectedMs?: number;
+}
+
+/**
+ * For a trigger: the last message the server received before it. Sockpit never sees the payload
+ * nor the stack, so it can't say what threw; this message is where to look first (an uncaught
+ * exception in a handler comes right after the message that ran it).
+ */
+export function lastReceivedBefore(rec: Recording, e: ObsEvent): LastReceived | undefined {
+  if (e.k !== "trigger") return undefined;
+  const events = rec.events;
+  let i = indexAt(events, e.t);
+  while (i < events.length && events[i] !== e && events[i].t === e.t) i++;
+  let message: Extract<ObsEvent, { k: "in" }> | undefined;
+  for (let j = Math.min(i, events.length) - 1; j >= 0 && events[j].t >= e.t - BEFORE_TRIGGER_MS; j--) {
+    const x = events[j];
+    if (x.k === "in") {
+      message = x;
+      break;
+    }
+  }
+  if (!message) return undefined;
+  const sizes: number[] = [];
+  let connectedAt: number | undefined;
+  for (let j = indexAt(events, e.t - BEFORE_TRIGGER_MS); j < events.length && events[j].t <= message.t; j++) {
+    const x = events[j];
+    if (x.k === "in" && x !== message && x.ev === message.ev) sizes.push(x.bytes);
+    else if (x.k === "connect" && x.sid === message.sid) connectedAt = x.t;
+  }
+  sizes.sort((a, b) => a - b);
+  return {
+    message,
+    usualBytes: sizes.length >= 5 ? sizes[Math.floor(sizes.length / 2)] : undefined,
+    connectedMs: connectedAt !== undefined ? message.t - connectedAt : undefined,
+  };
+}
+
+/** "45 B, larger than usual (27 B for a move) · its sender connected 2.1 s before" */
+export function lastReceivedNote(x: LastReceived): string {
+  const { message: m, usualBytes } = x;
+  const parts: string[] = [];
+  const name = eventName(m) || "message";
+  if (usualBytes === undefined) parts.push(`${m.bytes} B`);
+  else if (m.bytes >= usualBytes * 1.3) parts.push(`${m.bytes} B, larger than usual (${usualBytes} B for a ${name})`);
+  else if (m.bytes <= usualBytes * 0.7) parts.push(`${m.bytes} B, smaller than usual (${usualBytes} B for a ${name})`);
+  else parts.push(`${m.bytes} B, a usual size for a ${name}`);
+  if (x.connectedMs !== undefined) parts.push(`its sender connected ${(x.connectedMs / 1000).toFixed(1)} s before`);
+  return parts.join(" · ");
+}

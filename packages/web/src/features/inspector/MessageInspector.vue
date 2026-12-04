@@ -9,7 +9,7 @@ import { useSockpitContext } from "../../composables/useSockpit.js";
 import { clock, eventName, short } from "../../data/describe.js";
 import { KIND_COLOR, KIND_NAMES } from "../../data/kinds.js";
 import AskAi from "./AskAi.vue";
-import { heading, kindLine, slowWrites, thisMessage, writeSummary } from "./describe.js";
+import { heading, kindLine, lastReceivedBefore, lastReceivedNote, slowWrites, thisMessage, writeSummary } from "./describe.js";
 
 const s = useSockpitContext();
 
@@ -20,6 +20,8 @@ const writes = computed(() => (void s.version.value, e.value ? slowWrites(s.reco
 const write = computed(() => writeSummary(writes.value));
 const self = computed(() => (e.value ? thisMessage(e.value) : null));
 const sends = computed(() => e.value?.k === "out" || e.value?.k === "bcast");
+/** a trigger: the last message received before it */
+const before = computed(() => (void s.version.value, e.value ? lastReceivedBefore(s.recording.value, e.value) : undefined));
 const causeId = computed(() => (e.value && "cause" in e.value ? e.value.cause : undefined));
 
 const fields = computed<[string, string][]>(() => {
@@ -89,6 +91,19 @@ const route = (x: ObsEvent) => `${eventName(x) || KIND_NAMES[x.k]} · ${clock(x.
             <span class="cap">Caused by</span>
             <span class="t muted">{{ causeId !== undefined ? `Message no. ${causeId}, outside this recording` : "Nothing recorded" }}</span>
             <span class="note">{{ causeId !== undefined ? "" : "A game loop, a timer, or the cause → effect link was cut to save CPU." }}</span>
+          </div>
+        </li>
+        <li v-if="e.k === 'trigger'">
+          <span class="rail"><span class="node ring in" /><span class="bar" /></span>
+          <button v-if="before" type="button" class="step link" @click="s.select(before.message)">
+            <span class="cap">Last message received before</span>
+            <span class="t">{{ eventName(before.message) || "message" }} from {{ short(before.message.sid) }}</span>
+            <span class="mono">{{ clock(before.message.t) }} · {{ lastReceivedNote(before) }}</span>
+            <span class="note">Sockpit doesn't see payloads or stacks: look at this message's handler first.</span>
+          </button>
+          <div v-else class="step">
+            <span class="cap">Last message received before</span>
+            <span class="t muted">None in the 30 seconds before</span>
           </div>
         </li>
         <li>
