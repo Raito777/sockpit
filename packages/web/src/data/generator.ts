@@ -27,6 +27,8 @@ export interface Scenario {
 
 export const SMALL: Scenario = { players: 20, groups: 4, parties: 2 };
 export const LARGE: Scenario = { players: 1_000, groups: 100, parties: 15 };
+/** 20 rooms of about 10 players, and teams across rooms (the online demo's live game). */
+export const ROOMS: Scenario = { players: 200, groups: 20, parties: 4 };
 /** A lobby shared by all players and one private room per player (private messages). */
 export const LOBBY: Scenario = { players: 50, groups: 1, privateRooms: true };
 

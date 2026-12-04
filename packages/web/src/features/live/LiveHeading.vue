@@ -5,7 +5,7 @@
  */
 import { computed } from "vue";
 import { useSockpitContext } from "../../composables/useSockpit.js";
-import { LARGE, LOBBY, SMALL, type Scenario } from "../../data/generator.js";
+import { LARGE, LOBBY, ROOMS, SMALL, type Scenario } from "../../data/generator.js";
 import { SpStatus, useNow } from "../../ui/index.js";
 import AppHeader from "../shell/AppHeader.vue";
 import { clockDuration, num } from "../recordings/format.js";
@@ -49,6 +49,7 @@ const agentText = computed(() => {
 /* Fake game: choice of scenario. */
 const SCENARIOS: { id: string; label: string; scenario: Scenario }[] = [
   { id: "small", label: "20 players, 4 groups", scenario: SMALL },
+  { id: "rooms", label: "200 players, 20 groups", scenario: ROOMS },
   { id: "large", label: "1,000 players, 100 groups", scenario: LARGE },
   { id: "lobby", label: "50 players, shared lobby + private rooms", scenario: LOBBY },
 ];
