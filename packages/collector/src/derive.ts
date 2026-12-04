@@ -391,7 +391,7 @@ export function summaryMarkdown(sum: Record<string, unknown>): string {
   const lines: string[] = [];
   lines.push(`# Session Sockpit ${s.id}${s.name ? ` — ${s.name}` : ""}`);
   lines.push("");
-  lines.push(`- ${s.kind} (${s.origin})${s.reason ? `, raison : ${s.reason}` : ""}`);
+  lines.push(`- ${s.kind} (${s.origin})${s.reason ? `, reason: ${s.reason}` : ""}`);
   lines.push(`- from ${s.started} to ${s.ended ?? "(in progress)"} (UTC), ${s.duration_s} s`);
   lines.push(`- ${sum.headline}`);
   lines.push("");
