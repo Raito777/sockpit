@@ -4,6 +4,16 @@ All notable changes to Sockpit are documented here. The format follows [Keep a C
 
 ## [Unreleased]
 
+### Added
+
+- Online demo of the web UI, published with each release on GitHub Pages: https://raito777.github.io/sockpit/. A simulated game runs in the browser, with recordings made by the real collector (a crash with the 30 seconds before it, a repeated error counted ×347, a recording frozen by hand). Nothing is sent anywhere.
+- Selecting an error in a recording shows the last message the server received before it, its size against the usual size of that kind, and how long its sender had been connected: where to look first.
+- Fake game (`?fake`): Live brings it back after replaying a recording.
+
+### Fixed
+
+- The Markdown summary of a recording said "raison" instead of "reason".
+
 ## [0.1.1] - 2026-12-03
 
 ### Changed

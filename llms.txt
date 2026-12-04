@@ -10,6 +10,7 @@ Key facts:
 - Recordings are SQLite files that describe themselves: a `sockpit_readme` table, column descriptions (`sockpit_columns`) and a `last_session` view. They can be exported from the UI ("Export for AI").
 - MCP tools (read-only by default): `list_sessions`, `session_summary`, `query_events`, `trace`, `why_not_received`, `client_info`, `bandwidth`, `compare_sessions`. Queries are predefined, never free SQL. `SOCKPIT_MCP_WRITE=1` adds rate-limited recording and trigger tools. A token (`SOCKPIT_MCP_TOKEN`) is required when the collector does not listen locally.
 - Connect Claude Code: `claude mcp add --transport http sockpit http://127.0.0.1:4700/mcp` (add `--header "Authorization: Bearer <token>"` when a token is set).
+- Live demo, nothing to install: https://raito777.github.io/sockpit/ (a simulated game in the browser, with recordings made by the real collector, including the 30 seconds before a crash; `?open=crash` opens that recording).
 - Supported today: Socket.IO 4. Planned: `ws`, uWebSockets.js, Bun, Colyseus.
 
 ## Docs

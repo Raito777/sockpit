@@ -11,7 +11,7 @@ This image contains the Sockpit **collector** and its **web UI**: it receives tr
 - **Built for AI debugging**: MCP tools (`why_not_received`, `trace`, `compare_sessions`…) and a self-describing SQLite file.
 - **Never reads payloads.** Self-hosted, no account, no API key.
 
-Source, docs and issues: **https://github.com/Raito777/sockpit**
+Source, docs and issues: **https://github.com/Raito777/sockpit** · Live demo, in your browser: **https://raito777.github.io/sockpit/**
 
 ## Quick start
 

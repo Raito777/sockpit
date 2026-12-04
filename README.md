@@ -6,6 +6,8 @@
 Record what your real-time server did, replay it message by message, and let an AI explain what went wrong.<br>
 An open-source, self-hosted alternative to <a href="https://socket.io/docs/v4/admin-ui/">Socket.IO Admin UI</a> for recording and replay.</p>
 
+<p align="center"><b><a href="https://raito777.github.io/sockpit/">▶ Live demo</a></b>: a simulated game in your browser, and the 30 seconds before a crash to replay. Nothing to install.</p>
+
 <p align="center">
   <a href="https://github.com/Raito777/sockpit/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Raito777/sockpit/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://www.npmjs.com/package/@sockpit/agent"><img alt="npm" src="https://img.shields.io/npm/v/@sockpit/agent"></a>

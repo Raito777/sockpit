@@ -13,6 +13,7 @@ npm run typecheck
 npm run build       # format, agent (packages/agent/dist), collector, web UI
 npm start           # build, then collector + UI on http://localhost:4700
 npm run dev         # UI with hot reload on http://localhost:5173 (uses the collector if it runs, a fake game otherwise; ?fake forces it)
+npm run dev:demo -w @sockpit/web    # the online demo, http://localhost:5173/sockpit/ (build: npm run build:demo -w @sockpit/web)
 npm run collector   # collector without building (tsx)
 ```
 
