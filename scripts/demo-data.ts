@@ -16,10 +16,12 @@
  * time it opens ("12 min ago").
  *
  * Three recordings:
- *   1. crash (featured): a 50-player lobby. A new version of the client sends `move` with another
- *      shape; one player reloads with it, and its first `move` (larger than the others) makes the
- *      server throw. 30 s before, 30 s after; the next moves of that player throw again (counted).
- *   2. burst: another error repeating for 10 minutes: one recording, the repeats counted (×347).
+ *   1. crash (featured): 48 players in 6 rooms, and 2 teams across rooms. A new version of the
+ *      client sends `move` with another shape; one player reloads with it, and its first `move`
+ *      (larger than the others) makes the server throw. 30 s before, 30 s after; the next moves of
+ *      that player throw again (counted).
+ *   2. burst: 40 players in 5 rooms, another error repeating for 10 minutes: one recording, the
+ *      repeats counted (×347).
  *   3. freeze: 20 players, 4 groups and 2 teams, frozen by hand after 45 s.
  *
  * Usage: tsx --conditions=@sockpit/source --disable-warning=ExperimentalWarning scripts/demo-data.ts <folder>
@@ -31,7 +33,7 @@ import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { Batch, ObsEvent } from "@sockpit/protocol";
 import { createCollector } from "../packages/collector/src/collector.js";
-import { FakeGame, LOBBY, SMALL } from "../packages/web/src/data/generator.js";
+import { FakeGame, SMALL, type Scenario } from "../packages/web/src/data/generator.js";
 
 export const CRASH_REASON = "TypeError: Cannot read properties of undefined (reading 'x')";
 export const BURST_REASON = "Error: Redis SET timed out after 2000 ms (key room:4f1c)";
@@ -39,6 +41,11 @@ export const BURST_REASON = "Error: Redis SET timed out after 2000 ms (key room:
 export const BURST_OCCURRENCES = 347;
 /** budget: all files, gzip-compressed */
 export const MAX_GZIP_BYTES = 3 * 1024 * 1024;
+
+/** The games of the recordings: several rooms each (players spread over them), and teams across rooms. */
+const CRASH_GAME: Scenario = { players: 48, groups: 6, parties: 2, seed: 42 };
+const BURST_GAME: Scenario = { players: 40, groups: 5, seed: 11 };
+const FREEZE_GAME: Scenario = { ...SMALL, seed: 7 };
 
 /** Start of the simulated clock (any date: the page moves the times to when it opens). */
 const BASE = Date.UTC(2026, 10, 30, 9, 0, 0);
@@ -84,13 +91,13 @@ export async function generateDemoData(): Promise<DemoData> {
 
   try {
     /* ----- 3. Frozen by hand: 20 players, 4 groups and 2 teams, 45 s ----- */
-    const small = new FakeGame({ ...SMALL, seed: 7 });
+    const small = new FakeGame(FREEZE_GAME);
     await play(small, 45_000);
     const frozen = JSON.parse(await api("POST", `/api/sessions/freeze?name=${encodeURIComponent("Team chat across rooms")}`)) as { id: number };
 
     /* ----- 2. Burst: the same error for 10 minutes, recorded once ----- */
     now += 2 * 3600_000;
-    const burstGame = new FakeGame({ ...LOBBY, seed: 11 });
+    const burstGame = new FakeGame(BURST_GAME);
     await play(burstGame, 35_000);
     burstGame.trigger(BURST_REASON, "rejection");
     let firstAt = 0;
@@ -119,16 +126,16 @@ export async function generateDemoData(): Promise<DemoData> {
 
     /* ----- 1. Crash (featured): a new client's first move makes the server throw ----- */
     now += 2 * 3600_000 + 47 * 60_000;
-    const lobby = new FakeGame({ ...LOBBY, seed: 42 });
-    await play(lobby, 38_000);
-    lobby.upgradeClients(1, { crash: { reason: CRASH_REASON } });
+    const game = new FakeGame(CRASH_GAME);
+    await play(game, 38_000);
+    game.upgradeClients(1, { crash: { reason: CRASH_REASON } });
     let crashAt: number | undefined;
     while (crashAt === undefined) {
-      const b = await play(lobby, TICK);
+      const b = await play(game, TICK);
       crashAt = triggerTime(b);
       if (now > BASE + 10 * 3600_000) throw new Error("the new client never moved");
     }
-    await play(lobby, 31_000);
+    await play(game, 31_000);
     const demoNow = now + 12 * 60_000;
     now = demoNow;
 
