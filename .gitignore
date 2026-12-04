@@ -11,3 +11,7 @@ docs/
 CLAUDE.md
 *.bundle
 packages/agent/.flatten-*/
+
+# Online demo: generated recordings and build
+packages/web/.demo-data/
+packages/web/dist-demo/

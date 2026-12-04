@@ -52,6 +52,21 @@ interface Player {
   inbox?: string;
   /** slow client: its network writes wait */
   slow: boolean;
+  /** client of another version: its `move` is this many bytes larger (see `upgradeClients`) */
+  extraBytes?: number;
+}
+
+/** What `upgradeClients` does to the server (simulated fault, for the demo and the tests). */
+export interface ClientUpgrade {
+  /** how much larger the new client's `move` is, in bytes. Default: 17 */
+  extraBytes?: number;
+  /**
+   * the server throws on the `move` of a new client (it expected another shape): an uncaught
+   * exception, the move has no effect. The game logs the error and keeps running, so each later
+   * move of a new client throws again; the module groups these repeats (one `trigger` with `count`
+   * about once a second), like the real one.
+   */
+  crash?: { reason: string; source?: TriggerSource };
 }
 
 const NS = "/";
@@ -76,6 +91,11 @@ export class FakeGame {
   private lastGameTick = -1;
   private window: ObsEvent[] = [];
   private pendingTrigger: { source: TriggerSource; reason: string } | undefined;
+  private upgrades: { count: number; options: ClientUpgrade }[] = [];
+  private crash: { reason: string; source: TriggerSource } | undefined;
+  private crashed = false;
+  /** repeats of the crash not sent yet (grouped, like the module does) */
+  private repeats = 0;
 
   constructor(readonly scenario: Scenario) {
     this.random = rng(scenario.seed ?? 42);
@@ -88,6 +108,14 @@ export class FakeGame {
   /** Trigger with the next batch ("record" button, simulated error). */
   trigger(reason: string, source: TriggerSource = "collector") {
     this.pendingTrigger = { source, reason };
+  }
+
+  /**
+   * `count` players reload the game with a client of another version (disconnect, then connect
+   * again as a new player) in the next batch. See `ClientUpgrade`.
+   */
+  upgradeClients(count: number, options: ClientUpgrade = {}) {
+    this.upgrades.push({ count, options });
   }
 
   /** Connected clients and their group (for the map and the tests). */
@@ -108,6 +136,17 @@ export class FakeGame {
       for (let i = 0; i < this.scenario.players; i++) this.connect(events, now - TICK_MS + (i * TICK_MS) / this.scenario.players);
     }
 
+    for (const u of this.upgrades.splice(0)) {
+      if (u.options.crash) this.crash = { source: "error", ...u.options.crash };
+      const old = [...this.players.values()].filter((p) => !p.extraBytes && !p.slow);
+      for (let i = 0; i < u.count && old.length; i++) {
+        const p = old.splice(Math.floor(this.random() * old.length), 1)[0];
+        const t = at();
+        this.depart(events, p, t, "transport close");
+        this.connect(events, t + 1).extraBytes = u.options.extraBytes ?? 17;
+      }
+    }
+
     const span = (now - from) / 1000;
     for (const p of [...this.players.values()]) {
       // Number of messages from the player in the slice (approximate Poisson distribution).
@@ -118,13 +157,7 @@ export class FakeGame {
       // Rare departure (transport closed, ping timeout) replaced by a new player.
       if (this.random() < 0.0004 * span * 10) {
         const t = at();
-        const unsent = p.slow && this.random() < 0.5 ? 1 + Math.floor(this.random() * 6) : undefined;
-        events.push({ k: "leave", t, ns: NS, sid: p.sid, group: this.groupNames[p.group] });
-        if (p.party >= 0) events.push({ k: "leave", t, ns: NS, sid: p.sid, group: this.partyNames[p.party] });
-        if (p.inbox) events.push({ k: "leave", t, ns: NS, sid: p.sid, group: p.inbox });
-        events.push({ k: "disconnect", t, ns: NS, sid: p.sid, reason: this.random() < 0.5 ? "transport close" : "ping timeout", ...(unsent ? { unsent } : {}) });
-        this.players.delete(p.sid);
-        this.count[p.group]--;
+        this.depart(events, p, t, this.random() < 0.5 ? "transport close" : "ping timeout");
         this.connect(events, t + 1);
       }
     }
@@ -137,6 +170,12 @@ export class FakeGame {
         const n = this.members(g);
         if (n > 0) events.push({ k: "bcast", t: second * 1000, ns: NS, from: "server", groups: [this.groupNames[g]], except: [], ev: "tick", bytes: 38, n });
       }
+    }
+
+    // Repeats of the crash: grouped, sent about once a second (with the counters).
+    if (this.repeats && now - this.lastCounters >= 1_000) {
+      events.push({ k: "trigger", t: now, source: this.crash!.source, reason: this.crash!.reason, ...(this.repeats > 1 ? { count: this.repeats } : {}) });
+      this.repeats = 0;
     }
 
     if (this.pendingTrigger) {
@@ -161,7 +200,18 @@ export class FakeGame {
     return batch;
   }
 
-  private connect(events: ObsEvent[], t: number) {
+  /** The player leaves (its groups, then the server). */
+  private depart(events: ObsEvent[], p: Player, t: number, reason: string) {
+    const unsent = p.slow && this.random() < 0.5 ? 1 + Math.floor(this.random() * 6) : undefined;
+    events.push({ k: "leave", t, ns: NS, sid: p.sid, group: this.groupNames[p.group] });
+    if (p.party >= 0) events.push({ k: "leave", t, ns: NS, sid: p.sid, group: this.partyNames[p.party] });
+    if (p.inbox) events.push({ k: "leave", t, ns: NS, sid: p.sid, group: p.inbox });
+    events.push({ k: "disconnect", t, ns: NS, sid: p.sid, reason, ...(unsent ? { unsent } : {}) });
+    this.players.delete(p.sid);
+    this.count[p.group]--;
+  }
+
+  private connect(events: ObsEvent[], t: number): Player {
     const n = ++this.sidSeq;
     const p: Player = {
       sid: sidOf(n, this.random),
@@ -181,6 +231,7 @@ export class FakeGame {
     events.push({ k: "join", t, ns: NS, sid: p.sid, group: this.groupNames[p.group] });
     if (p.party >= 0) events.push({ k: "join", t, ns: NS, sid: p.sid, group: this.partyNames[p.party] });
     if (p.inbox) events.push({ k: "join", t, ns: NS, sid: p.sid, group: p.inbox });
+    return p;
   }
 
   private partyMembers(party: number): number {
@@ -199,7 +250,14 @@ export class FakeGame {
     const group = this.groupNames[p.group];
     const r = this.random();
     if (r < 0.9) {
-      events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "move", bytes: 24 + Math.floor(this.random() * 8), id });
+      events.push({ k: "in", t, ns: NS, sid: p.sid, ev: "move", bytes: 24 + Math.floor(this.random() * 8) + (p.extraBytes ?? 0), id });
+      if (p.extraBytes && this.crash) {
+        // The handler throws before broadcasting anything: the move has no effect.
+        if (this.crashed) this.repeats++;
+        else events.push({ k: "trigger", t, source: this.crash.source, reason: this.crash.reason });
+        this.crashed = true;
+        return;
+      }
       events.push({ k: "bcast", t, ns: NS, from: p.sid, groups: [group], except: [p.sid], ev: "state", bytes: 62, n: Math.max(0, this.members(p.group) - 1), cause: id });
     } else if (r < 0.95 && p.party >= 0 && this.random() < 0.5) {
       // Team message: broadcast to the team's room, spread over several game groups.
