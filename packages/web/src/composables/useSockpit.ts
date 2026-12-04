@@ -17,7 +17,7 @@ import { useFilters } from "./useFilters.js";
 import { usePlayback } from "./usePlayback.js";
 import { useRecording } from "./useRecording.js";
 import { useSelection } from "./useSelection.js";
-import { useSessions } from "./useSessions.js";
+import { useSessions, type Transport } from "./useSessions.js";
 import { useNow } from "../ui/composables/useNow.js";
 
 /** An agent that sent nothing for this long is considered gone. */
@@ -35,7 +35,7 @@ export const OUTAGE_GRACE_MS = 3_000;
  */
 export type Screen = "connecting" | "unreachable" | "locked" | "refused" | "waiting" | "disconnected" | "live" | "replay";
 
-export function useSockpit(options: { maxEvents?: number } = {}) {
+export function useSockpit(options: { maxEvents?: number; /** collector API (default: HTTP on this origin) */ transport?: Transport } = {}) {
   const store = useRecording(options.maxEvents);
   const filters = useFilters(store);
   const connection = useConnection({
@@ -46,6 +46,7 @@ export function useSockpit(options: { maxEvents?: number } = {}) {
   const playback = usePlayback(store, { isReplay: () => connection.source.value === "session" });
   const selection = useSelection(store, filters, playback);
   const sessions = useSessions({
+    transport: options.transport,
     onUnauthorized: () => {
       playback.stopPlay();
       sessions.current.value = null;

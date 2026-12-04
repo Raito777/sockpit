@@ -1,13 +1,30 @@
 /**
  * Recordings kept by the collector: the list, the file size, and the actions on them
  * (freeze the black box, record, stop, delete, load one to replay it).
+ *
+ * Every request goes through a `Transport`: the collector's HTTP API by default, or anything that
+ * answers the same paths the same way (the online demo serves static files).
  */
 
 import { computed, shallowRef } from "vue";
 import type { Batch } from "@sockpit/protocol";
 import type { SessionInfo, StorageInfo } from "../data/live.js";
 
-export function useSessions(options: { onUnauthorized: () => void }) {
+/** How the page reaches the collector's API (`/api/...` paths, same contract as `fetch`). */
+export interface Transport {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+  /** address of a session's export file (SQLite), for a download link */
+  exportUrl(id: number): string;
+}
+
+/** The collector's HTTP API, on the page's own origin. */
+export const httpTransport: Transport = {
+  fetch: (path, init) => fetch(path, init),
+  exportUrl: (id) => `/api/sessions/${id}/export`,
+};
+
+export function useSessions(options: { onUnauthorized: () => void; transport?: Transport }) {
+  const transport = options.transport ?? httpTransport;
   /** sessions recorded by the collector, newest first */
   const sessions = shallowRef<SessionInfo[]>([]);
   /** the one being replayed */
@@ -21,7 +38,7 @@ export function useSessions(options: { onUnauthorized: () => void }) {
 
   async function api<T>(method: string, path: string, body?: unknown): Promise<T | undefined> {
     try {
-      const res = await fetch(
+      const res = await transport.fetch(
         path,
         body === undefined ? { method } : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
       );
@@ -92,17 +109,17 @@ export function useSessions(options: { onUnauthorized: () => void }) {
     return data;
   }
 
-  const exportUrl = (id: number) => `/api/sessions/${id}/export`;
+  const exportUrl = (id: number) => transport.exportUrl(id);
 
   /** Markdown summary of a session, to paste in a ticket or a conversation. */
   async function summary(id: number): Promise<string> {
-    const res = await fetch(`/api/sessions/${id}/summary?format=md`, { method: "GET" });
+    const res = await transport.fetch(`/api/sessions/${id}/summary?format=md`, { method: "GET" });
     if (res.status === 401) options.onUnauthorized();
     if (!res.ok) throw new Error(String(res.status));
     return res.text();
   }
 
-  return { sessions, current, storage, recordingSession, fresh, api, setList, refresh, freeze, startRecording, stopRecording, remove, keep, rename, load, exportUrl, summary };
+  return { transport, sessions, current, storage, recordingSession, fresh, api, setList, refresh, freeze, startRecording, stopRecording, remove, keep, rename, load, exportUrl, summary };
 }
 
 export type Sessions = ReturnType<typeof useSessions>;
