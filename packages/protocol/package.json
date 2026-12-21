@@ -16,7 +16,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "typebox": "^1.4.7"
+    "typebox": "^1.4.9"
   },
   "types": "./src/index.ts",
   "exports": {
